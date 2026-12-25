@@ -685,6 +685,25 @@ body,
   color: #ffdce0;
 }
 
+.btn-subtle-sm {
+  border: 1px solid rgba(139, 179, 204, 0.28);
+  background: rgba(12, 24, 38, 0.72);
+  color: var(--text-dim);
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.btn-subtle-sm:hover {
+  border-color: rgba(56, 232, 255, 0.5);
+  color: var(--text-main);
+  background: rgba(18, 36, 56, 0.9);
+}
+
 /* Overlays inside Stage */
 .stage-overlay {
   position: absolute;

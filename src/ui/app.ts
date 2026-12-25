@@ -31,7 +31,6 @@ export class SkyfangApp {
   private save: SaveDataV1;
   private engine!: SkyfangGameEngine;
   private latestHud: HudSnapshot | null = null;
-  private lastLog: FlightLogEntry | null = null;
   private activeModal: ModalKind = 'none';
   private logSort: LogSortKey = 'score';
   private expandedLogId: string | null = null;
@@ -679,7 +678,6 @@ export class SkyfangApp {
   }
 
   private handleRunFinished(log: FlightLogEntry, clearedCampaign: boolean): void {
-    this.lastLog = log;
     this.save = recordFlightLog(this.save, log);
     this.engine.syncSave(this.save);
     this.renderDebriefOverlay(log, clearedCampaign);
@@ -736,14 +734,18 @@ export class SkyfangApp {
             : ''
         }
 
-        <button type="button" class="btn btn-primary" id="btn-export-poster" style="padding:10px;">
-          📸 一键导出 1200×680 军事王牌战报海报 PNG
+        <div style="font-size:11px;color:var(--text-muted);text-align:center;">
+          本局战绩已自动归档，可前往「王牌日志」复盘详情并保存战绩图。
+        </div>
+
+        <button type="button" class="btn btn-primary" id="btn-retry" style="padding:11px;font-size:14px;">
+          再来一局
         </button>
 
         <div class="cta-row">
-          <button type="button" class="btn" id="btn-retry">再次出击</button>
+          <button type="button" class="btn" id="btn-debrief-logs">王牌日志</button>
           <button type="button" class="btn" id="btn-debrief-hangar">机库改装</button>
-          <button type="button" class="btn" id="btn-debrief-title">返回基地</button>
+          <button type="button" class="btn" id="btn-debrief-title">返回大厅</button>
         </div>
       </div>
     `;
@@ -751,14 +753,12 @@ export class SkyfangApp {
     this.els.stageOverlay.querySelector('#btn-endless')?.addEventListener('click', () => {
       this.engine.continueEndlessMode();
     });
-    this.els.stageOverlay.querySelector('#btn-export-poster')?.addEventListener('click', () => {
-      if (this.lastLog) {
-        exportCombatPosterPng(this.lastLog);
-        this.showToast('已生成并下载 1200×680 军事战术战报海报 PNG');
-      }
-    });
     this.els.stageOverlay.querySelector('#btn-retry')?.addEventListener('click', () => {
       this.engine.startNewSortie(this.save.selectedJet, this.save);
+    });
+    this.els.stageOverlay.querySelector('#btn-debrief-logs')?.addEventListener('click', () => {
+      this.expandedLogId = log.id;
+      this.openModal('logs');
     });
     this.els.stageOverlay.querySelector('#btn-debrief-hangar')?.addEventListener('click', () => {
       this.engine.returnToTitle();
@@ -949,11 +949,11 @@ export class SkyfangApp {
                   ${
                     expanded
                       ? `<div class="log-detail">
-                          <div style="font-size:11px;color:var(--text-dim);">本局空投挂载复盘（时长 ${formatDuration(entry.durationSec)}）：</div>
-                          <div style="display:flex;flex-wrap:wrap;gap:5px;">${mods}</div>
-                          <div style="display:flex;justify-content:flex-end;">
-                            <button type="button" class="btn btn-primary" data-log-poster="${entry.id}">📸 导出该局 1200×680 战报海报 PNG</button>
+                          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                            <span style="font-size:11px;color:var(--text-dim);">本局空投挂载复盘（时长 ${formatDuration(entry.durationSec)}）：</span>
+                            <button type="button" class="btn-subtle-sm" data-log-poster="${entry.id}">保存战绩图</button>
                           </div>
+                          <div style="display:flex;flex-wrap:wrap;gap:5px;">${mods}</div>
                         </div>`
                       : ''
                   }

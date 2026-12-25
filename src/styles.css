@@ -388,6 +388,11 @@ body,
 }
 
 /* Boss Banner inside Stage */
+.boss-hud-banner.hidden,
+.hidden {
+  display: none !important;
+}
+
 .boss-hud-banner {
   position: absolute;
   top: 10px;

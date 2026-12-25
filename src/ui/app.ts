@@ -176,10 +176,10 @@ export class SkyfangApp {
           </div>
 
           <div class="keybinds-card">
-            <div><kbd>WASD</kbd> / 鼠标跟飞</div>
+            <div><kbd>WASD</kbd>/鼠标 控机</div>
             <div><kbd>右键</kbd>/<kbd>J</kbd> 导弹齐射</div>
             <div><kbd>Space</kbd> 桶滚热焰弹</div>
-            <div><kbd>1~6</kbd> 选空投 <kbd>M</kbd> 切换自动</div>
+            <div><kbd>1~6</kbd> 空投 <kbd>M</kbd> 自动</div>
           </div>
         </aside>
 

@@ -17,7 +17,6 @@ import { assetManager } from './assets';
 import { audio } from './audio';
 
 export const PLAYFIELD_W = 560;
-export const PLAYFIELD_H = 800;
 
 interface PlayerBullet {
   x: number;
@@ -31,6 +30,13 @@ interface PlayerBullet {
   hitIds: Set<number>;
 }
 
+interface MuzzleFlash {
+  x: number;
+  y: number;
+  life: number;
+  size: number;
+}
+
 interface HomingMissile {
   x: number;
   y: number;
@@ -42,7 +48,7 @@ interface HomingMissile {
   targetEnemyId: number;
   targetPartId?: string;
   life: number;
-  trail: Array<{ x: number; y: number; alpha: number }>;
+  smokeAccum: number;
   cluster: number;
 }
 
@@ -58,7 +64,7 @@ interface EnemyBullet {
   luredByFlareId?: number;
   speed?: number;
   life: number;
-  color: string;
+  smokeAccum?: number;
   grazed: boolean;
 }
 
@@ -70,6 +76,7 @@ interface Flare {
   vy: number;
   life: number;
   maxLife: number;
+  smokeAccum: number;
   blastPending: boolean;
 }
 
@@ -84,8 +91,6 @@ interface WarningTelegraph {
   duration: number;
   color: string;
   ownerId: number;
-  kind: 'laser' | 'dive';
-  fired: boolean;
 }
 
 interface LaserBeam {
@@ -100,7 +105,7 @@ interface LaserBeam {
   damageTick: number;
 }
 
-interface CiwsBeam {
+interface CiwsBurst {
   x1: number;
   y1: number;
   x2: number;
@@ -114,10 +119,12 @@ interface Particle {
   vx: number;
   vy: number;
   size: number;
+  endSize: number;
   life: number;
   maxLife: number;
   color: string;
-  kind: 'spark' | 'smoke' | 'fire' | 'ring' | 'graze' | 'emp';
+  kind: 'shrapnel' | 'smoke' | 'fireball' | 'flash' | 'missile_smoke' | 'shock' | 'graze_arc';
+  angle?: number;
 }
 
 interface FloatingText {
@@ -154,7 +161,6 @@ interface BossPartState {
   fireTimer: number;
   flash: number;
   smokeTimer: number;
-  // For dual ace bosses, individual dynamic offsets
   phaseOffset: number;
 }
 
@@ -176,6 +182,7 @@ interface EnemyEntity {
   fireTimer: number;
   age: number;
   flash: number;
+  damageSmokeTimer: number;
   patternSeed: number;
   dualAce?: boolean;
   parts?: BossPartState[];
@@ -199,9 +206,14 @@ export class SkyfangGameEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private callbacks: GameCallbacks;
+  private resizeObserver: ResizeObserver | null = null;
   private rafId = 0;
   private lastTs = 0;
   private fpsSmooth = 60;
+
+  // Strict 1:1 uniform pixel scaling metrics (ZERO distortion on any aspect ratio!)
+  private uniformScale = 1;
+  private worldH = 800;
 
   private mode: GameModeState = 'title';
   private jetId: JetId = 'j20';
@@ -210,7 +222,7 @@ export class SkyfangGameEngine {
 
   // Player state
   private px = PLAYFIELD_W / 2;
-  private py = PLAYFIELD_H - 128;
+  private py = 672;
   private pvx = 0;
   private pvy = 0;
   private bankAngle = 0;
@@ -232,7 +244,7 @@ export class SkyfangGameEngine {
   private shieldFlash = 0;
   private hullFlash = 0;
 
-  // Wingtip contrail ribbons
+  // Delicate high-altitude wingtip contrails
   private contrailLeft: Array<{ x: number; y: number; alpha: number }> = [];
   private contrailRight: Array<{ x: number; y: number; alpha: number }> = [];
 
@@ -240,7 +252,7 @@ export class SkyfangGameEngine {
   private keys = new Set<string>();
   private pointerActive = false;
   private pointerTargetX = PLAYFIELD_W / 2;
-  private pointerTargetY = PLAYFIELD_H - 128;
+  private pointerTargetY = 672;
   private touchDragging = false;
   private activeTouchId: number | null = null;
   private touchLastX = 0;
@@ -257,7 +269,7 @@ export class SkyfangGameEngine {
   private kills = 0;
   private durationSec = 0;
   private theaterIndex = 0;
-  private waveInTheater = 1; // 1..5
+  private waveInTheater = 1;
   private globalWave = 1;
   private endlessMode = false;
   private waveSpawnQueue: Array<{ delay: number; kind: EnemyEntity['kind']; x: number }> = [];
@@ -270,17 +282,18 @@ export class SkyfangGameEngine {
   private nextId = 1;
   private enemies: EnemyEntity[] = [];
   private playerBullets: PlayerBullet[] = [];
+  private muzzleFlashes: MuzzleFlash[] = [];
   private missiles: HomingMissile[] = [];
   private enemyBullets: EnemyBullet[] = [];
   private flares: Flare[] = [];
   private warnings: WarningTelegraph[] = [];
   private lasers: LaserBeam[] = [];
-  private ciwsBeams: CiwsBeam[] = [];
+  private ciwsBursts: CiwsBurst[] = [];
   private particles: Particle[] = [];
   private floatTexts: FloatingText[] = [];
   private locks: LockEntry[] = [];
   private lockScanAccum = 0;
-  private radarSweepAngle = 0;
+  private radarSweepPhase = 0;
 
   // Upgrades & AWACS
   private upgradeCounts = new Map<string, number>();
@@ -307,10 +320,20 @@ export class SkyfangGameEngine {
     this.jetId = save.selectedJet;
     this.callbacks = callbacks;
 
+    this.resizeCanvas();
+    this.px = PLAYFIELD_W / 2;
+    this.py = this.worldH - 124;
+    this.pointerTargetY = this.py;
+
     this.initClouds();
     this.build = this.computeInitialBuild(this.jetId, this.saveRef);
     this.bindInputs();
-    this.resizeCanvas();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.resizeCanvas());
+      this.resizeObserver.observe(this.canvas);
+    }
+
     this.pushAwacs('AWACS 天眼', 'info', '战术数据链已连通。请选定座机准备升空截击。');
   }
 
@@ -353,36 +376,57 @@ export class SkyfangGameEngine {
   public destroy(): void {
     cancelAnimationFrame(this.rafId);
     this.rafId = 0;
+    this.resizeObserver?.disconnect();
   }
 
+  /**
+   * Enforces strict 1:1 square pixels across all desktop & mobile aspect ratios.
+   * Horizontal logical width stays PLAYFIELD_W (560); vertical logical height adapts
+   * cleanly to exact viewport ratio so X & Y scale factors are ALWAYS identical!
+   */
   public resizeCanvas(): void {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return;
+
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.canvas.width = Math.round(PLAYFIELD_W * dpr);
-    this.canvas.height = Math.round(PLAYFIELD_H * dpr);
-    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const targetW = Math.max(1, Math.round(rect.width * dpr));
+    const targetH = Math.max(1, Math.round(rect.height * dpr));
+
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
+    }
+
+    this.uniformScale = rect.width / PLAYFIELD_W;
+    this.worldH = Math.max(480, rect.height / this.uniformScale);
+    const s = dpr * this.uniformScale;
+    this.ctx.setTransform(s, 0, 0, s, 0, 0);
+
+    // Clamp player smoothly inside updated vertical bounds
+    this.py = Math.max(66, Math.min(this.worldH - 44, this.py));
   }
 
   private initClouds(): void {
     this.clouds = [];
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 14; i++) {
       this.clouds.push({
         x: Math.random() * PLAYFIELD_W,
-        y: Math.random() * PLAYFIELD_H,
-        rx: 75 + Math.random() * 110,
-        ry: 40 + Math.random() * 68,
-        speed: 82 + Math.random() * 55,
-        alpha: 0.14 + Math.random() * 0.14,
+        y: Math.random() * this.worldH,
+        rx: 75 + Math.random() * 115,
+        ry: 42 + Math.random() * 68,
+        speed: 78 + Math.random() * 52,
+        alpha: 0.12 + Math.random() * 0.12,
         layer: 'mid',
       });
     }
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 8; i++) {
       this.clouds.push({
         x: Math.random() * PLAYFIELD_W,
-        y: Math.random() * PLAYFIELD_H,
-        rx: 55 + Math.random() * 95,
-        ry: 24 + Math.random() * 44,
-        speed: 225 + Math.random() * 135,
-        alpha: 0.08 + Math.random() * 0.1,
+        y: Math.random() * this.worldH,
+        rx: 58 + Math.random() * 90,
+        ry: 24 + Math.random() * 40,
+        speed: 210 + Math.random() * 130,
+        alpha: 0.06 + Math.random() * 0.08,
         layer: 'fore',
       });
     }
@@ -424,13 +468,14 @@ export class SkyfangGameEngine {
 
   public startNewSortie(jetId: JetId, save: SaveDataV1): void {
     audio.unlock();
+    this.resizeCanvas();
     this.saveRef = save;
     this.jetId = jetId;
     this.autoSalvo = save.autoSalvo;
     this.build = this.computeInitialBuild(jetId, save);
 
     this.px = PLAYFIELD_W / 2;
-    this.py = PLAYFIELD_H - 124;
+    this.py = this.worldH - 124;
     this.pvx = 0;
     this.pvy = 0;
     this.bankAngle = 0;
@@ -466,12 +511,13 @@ export class SkyfangGameEngine {
 
     this.enemies = [];
     this.playerBullets = [];
+    this.muzzleFlashes = [];
     this.missiles = [];
     this.enemyBullets = [];
     this.flares = [];
     this.warnings = [];
     this.lasers = [];
-    this.ciwsBeams = [];
+    this.ciwsBursts = [];
     this.particles = [];
     this.floatTexts = [];
     this.locks = [];
@@ -496,7 +542,6 @@ export class SkyfangGameEngine {
     this.globalWave += 1;
     this.theaterIndex = (this.theaterIndex + 1) % THEATERS.length;
     this.waveInTheater = 1;
-    // Restore shield & partial hull for endless dive
     this.shield = this.build.maxShield;
     this.hull = Math.min(this.build.maxHull, this.hull + Math.round(this.build.maxHull * 0.35));
     this.mode = 'playing';
@@ -531,7 +576,6 @@ export class SkyfangGameEngine {
 
     const readyLocks = this.locks.filter((l) => l.progress >= 1);
     if (readyLocks.length === 0) {
-      // Quick-fire smart salvo at nearest visible enemies even if radar hasn't finished
       if (this.enemies.length === 0) return false;
       const targets = this.collectValidTargets().slice(0, Math.min(4, this.build.maxLocks));
       if (targets.length === 0) return false;
@@ -552,23 +596,24 @@ export class SkyfangGameEngine {
     this.flareCooldown = this.build.flareCooldown;
     audio.playFlareRoll();
 
-    // Eject burning orange-red thermal flares behind aircraft
+    // Eject symmetrical burning magnesium thermal flares from aft fuselage sides
     const count = 8 + this.build.flareBlastLevel * 2;
     for (let i = 0; i < count; i++) {
-      const spread = (i / Math.max(1, count - 1) - 0.5) * 2.2;
+      const side = i % 2 === 0 ? -1 : 1;
+      const tier = Math.floor(i / 2);
       this.flares.push({
         id: this.nextId++,
-        x: this.px + spread * 14,
-        y: this.py + 18 + Math.abs(spread) * 6,
-        vx: spread * 125 + (Math.random() - 0.5) * 30,
-        vy: 95 + Math.random() * 65,
+        x: this.px + side * (10 + tier * 2),
+        y: this.py + 18 + tier * 4,
+        vx: side * (85 + tier * 26) + (Math.random() - 0.5) * 24,
+        vy: 105 + tier * 24 + Math.random() * 32,
         life: 1.45,
         maxLife: 1.45,
+        smokeAccum: 0,
         blastPending: this.build.flareBlastLevel > 0,
       });
     }
 
-    // Immediate tactical flare decoy effect: deflect all active enemy homing missiles!
     let deflected = 0;
     for (const eb of this.enemyBullets) {
       if (eb.homing && this.flares.length > 0) {
@@ -578,22 +623,9 @@ export class SkyfangGameEngine {
       }
     }
     if (deflected > 0) {
-      this.spawnFloatText(this.px, this.py - 34, `热焰弹诱偏 ×${deflected}`, '#ffb84d', 1.15);
+      this.spawnFloatText(this.px, this.py - 34, `热焰弹诱偏 ×${deflected}`, '#ffd27d', 1.1);
       this.addScore(deflected * 120);
     }
-
-    // Trigger ring flash
-    this.particles.push({
-      x: this.px,
-      y: this.py,
-      vx: 0,
-      vy: 0,
-      size: 16,
-      life: 0.32,
-      maxLife: 0.32,
-      color: '#ff9d3b',
-      kind: 'ring',
-    });
 
     this.emitHud(true);
     return true;
@@ -608,14 +640,12 @@ export class SkyfangGameEngine {
     const prevMaxShield = this.build.maxShield;
     def.apply(this.build);
 
-    // Apply immediate healing / shield boost from max increases
     if (this.build.maxHull > prevMaxHull) {
       this.hull = Math.min(this.build.maxHull, this.hull + (this.build.maxHull - prevMaxHull) + 12);
     }
     if (this.build.maxShield > prevMaxShield) {
       this.shield = Math.min(this.build.maxShield, this.shield + (this.build.maxShield - prevMaxShield));
     }
-    // Small post-wave repair
     this.hull = Math.min(this.build.maxHull, this.hull + 10);
     this.shield = this.build.maxShield;
 
@@ -638,7 +668,6 @@ export class SkyfangGameEngine {
     this.pushAwacs('后勤空投组', 'info', `战术模块【${def.name}】挂载完成！`);
     this.pendingAirdropChoices = [];
 
-    // Advance to next wave
     this.advanceWaveAfterAirdrop();
     this.emitHud(true);
   }
@@ -664,7 +693,6 @@ export class SkyfangGameEngine {
     this.lasers = [];
 
     if (waveInTheater === 5) {
-      // Boss Wave!
       this.waveTotalEnemies = 1;
       this.spawnBoss(theater, globalWave);
       this.pushAwacs(
@@ -675,7 +703,6 @@ export class SkyfangGameEngine {
       return;
     }
 
-    // Build wave formation queue
     const baseCount = 8 + waveInTheater * 3 + Math.floor(globalWave * 1.1);
     const total = Math.min(34, baseCount);
     this.waveTotalEnemies = total;
@@ -713,11 +740,11 @@ export class SkyfangGameEngine {
         kind,
         spriteKey: 'interceptor',
         x,
-        y: -48,
+        y: -52,
         vx: (Math.random() - 0.5) * 70,
         vy: 112 + Math.random() * 48,
-        width: 54,
-        height: 60,
+        width: 58,
+        height: 66,
         radius: 22,
         hp,
         maxHp: hp,
@@ -726,6 +753,7 @@ export class SkyfangGameEngine {
         fireTimer: 0.7 + Math.random() * 0.9,
         age: 0,
         flash: 0,
+        damageSmokeTimer: 0,
         patternSeed: Math.random() * Math.PI * 2,
       });
     } else if (kind === 'bomber') {
@@ -735,11 +763,11 @@ export class SkyfangGameEngine {
         kind,
         spriteKey: 'bomber',
         x,
-        y: -64,
+        y: -68,
         vx: (Math.random() - 0.5) * 35,
         vy: 64 + Math.random() * 20,
-        width: 82,
-        height: 76,
+        width: 88,
+        height: 82,
         radius: 34,
         hp,
         maxHp: hp,
@@ -748,21 +776,21 @@ export class SkyfangGameEngine {
         fireTimer: 1.0 + Math.random() * 0.7,
         age: 0,
         flash: 0,
+        damageSmokeTimer: 0,
         patternSeed: Math.random() * Math.PI * 2,
       });
     } else {
-      // ace_fox fast elite flanker
       const hp = Math.round(98 * scale);
       this.enemies.push({
         id: this.nextId++,
         kind: 'ace_fox',
         spriteKey: 'ace_fox',
         x,
-        y: -58,
+        y: -62,
         vx: (x < PLAYFIELD_W / 2 ? 1 : -1) * 90,
         vy: 96,
-        width: 64,
-        height: 72,
+        width: 68,
+        height: 76,
         radius: 26,
         hp,
         maxHp: hp,
@@ -771,6 +799,7 @@ export class SkyfangGameEngine {
         fireTimer: 1.15 + Math.random() * 0.5,
         age: 0,
         flash: 0,
+        damageSmokeTimer: 0,
         patternSeed: Math.random() * Math.PI * 2,
       });
     }
@@ -818,6 +847,7 @@ export class SkyfangGameEngine {
       fireTimer: 2.0,
       age: 0,
       flash: 0,
+      damageSmokeTimer: 0,
       patternSeed: 0,
       parts,
     });
@@ -861,15 +891,16 @@ export class SkyfangGameEngine {
       this.keys.delete(e.code);
     });
 
+    // Strict uniform scale inverse coordinate mapping
     const toLogical = (clientX: number, clientY: number) => {
       const rect = this.canvas.getBoundingClientRect();
+      const s = this.uniformScale || rect.width / PLAYFIELD_W || 1;
       return {
-        x: ((clientX - rect.left) / Math.max(1, rect.width)) * PLAYFIELD_W,
-        y: ((clientY - rect.top) / Math.max(1, rect.height)) * PLAYFIELD_H,
+        x: (clientX - rect.left) / s,
+        y: (clientY - rect.top) / s,
       };
     };
 
-    // Desktop mouse hover follow + right-click salvo
     this.canvas.addEventListener('mousemove', (e) => {
       if (this.mode !== 'playing' || this.touchDragging) return;
       const pos = toLogical(e.clientX, e.clientY);
@@ -902,7 +933,6 @@ export class SkyfangGameEngine {
       }
     });
 
-    // Mobile single-finger direct drag flight (1:1 relative delta so fingertip never obscures aircraft)
     this.canvas.addEventListener(
       'touchstart',
       (e) => {
@@ -935,7 +965,7 @@ export class SkyfangGameEngine {
             this.touchLastX = pos.x;
             this.touchLastY = pos.y;
             this.px = Math.max(26, Math.min(PLAYFIELD_W - 26, this.px + dx * 1.15));
-            this.py = Math.max(60, Math.min(PLAYFIELD_H - 44, this.py + dy * 1.15));
+            this.py = Math.max(60, Math.min(this.worldH - 44, this.py + dy * 1.15));
             this.pvx = dx * 28;
             break;
           }
@@ -958,20 +988,17 @@ export class SkyfangGameEngine {
   }
 
   private update(dt: number): void {
-    // Scroll background clouds even on title screen for living sky ambiance
-    const scrollBoost = this.mode === 'playing' && this.overdriveTimer > 0 ? 1.45 : 1;
-    this.scrollY += 96 * scrollBoost * dt;
+    const scrollBoost = this.mode === 'playing' && this.overdriveTimer > 0 ? 1.4 : 1;
+    this.scrollY += 94 * scrollBoost * dt;
     for (const c of this.clouds) {
       c.y += c.speed * scrollBoost * dt;
-      if (c.y - c.ry > PLAYFIELD_H + 60) {
+      if (c.y - c.ry > this.worldH + 60) {
         c.y = -c.ry - 40;
         c.x = Math.random() * PLAYFIELD_W;
       }
     }
 
-    if (this.mode !== 'playing') {
-      return;
-    }
+    if (this.mode !== 'playing') return;
 
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= dt;
@@ -979,10 +1006,10 @@ export class SkyfangGameEngine {
     }
 
     this.durationSec += dt;
-    this.radarSweepAngle = (this.radarSweepAngle + dt * 2.4) % (Math.PI * 2);
+    this.radarSweepPhase = (this.radarSweepPhase + dt * 2.2) % (Math.PI * 2);
 
     if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
-    if (this.shieldFlash > 0) this.shieldFlash = Math.max(0, this.shieldFlash - dt * 3.2);
+    if (this.shieldFlash > 0) this.shieldFlash = Math.max(0, this.shieldFlash - dt * 4.2);
     if (this.hullFlash > 0) this.hullFlash = Math.max(0, this.hullFlash - dt * 2.8);
     if (this.hitInvuln > 0) this.hitInvuln = Math.max(0, this.hitInvuln - dt);
     if (this.rollTimer > 0) this.rollTimer = Math.max(0, this.rollTimer - dt);
@@ -999,7 +1026,6 @@ export class SkyfangGameEngine {
       if (this.comboTimer <= 0) this.combo = 0;
     }
 
-    // Deflector shield auto recharge out of combat
     this.timeSinceHit += dt;
     if (this.timeSinceHit >= this.build.shieldRegenDelay && this.shield < this.build.maxShield) {
       this.shield = Math.min(this.build.maxShield, this.shield + this.build.shieldRegenRate * dt);
@@ -1059,25 +1085,26 @@ export class SkyfangGameEngine {
       this.pvy *= 0.78;
     }
 
-    this.px = Math.max(26, Math.min(PLAYFIELD_W - 26, this.px));
-    this.py = Math.max(66, Math.min(PLAYFIELD_H - 44, this.py));
+    this.px = Math.max(28, Math.min(PLAYFIELD_W - 28, this.px));
+    this.py = Math.max(66, Math.min(this.worldH - 44, this.py));
 
-    // Smooth banking roll response
     const targetBank = Math.max(-1, Math.min(1, this.pvx / 280));
     this.bankAngle += (targetBank - this.bankAngle) * Math.min(1, dt * 11);
 
-    // Update dual wingtip white contrails
-    const wingSpan = this.jetId === 'b21' ? 28 : 23;
-    const bankShrink = 1 - Math.abs(this.bankAngle) * 0.25;
-    this.contrailLeft.push({ x: this.px - wingSpan * bankShrink, y: this.py + 14, alpha: 0.65 });
-    this.contrailRight.push({ x: this.px + wingSpan * bankShrink, y: this.py + 14, alpha: 0.65 });
+    // Delicate wingtip high-altitude condensation trails aligned with real wingspan
+    const { w: drawW, h: drawH } = assetManager.getJetDrawSize(this.jetId, 68);
+    const bankShrink = 1 - Math.abs(this.bankAngle) * 0.2;
+    const tipX = drawW * 0.48 * bankShrink;
+    const tipY = this.jetId === 'b21' ? drawH * 0.22 : drawH * 0.26;
+    this.contrailLeft.push({ x: this.px - tipX, y: this.py + tipY, alpha: 0.42 });
+    this.contrailRight.push({ x: this.px + tipX, y: this.py + tipY, alpha: 0.42 });
 
     for (const trail of [this.contrailLeft, this.contrailRight]) {
       for (const pt of trail) {
-        pt.y += 185 * dt;
-        pt.alpha -= dt * 1.65;
+        pt.y += 195 * dt;
+        pt.alpha -= dt * 1.35;
       }
-      while (trail.length > 0 && (trail[0].alpha <= 0 || trail.length > 26)) {
+      while (trail.length > 0 && (trail[0].alpha <= 0 || trail.length > 24)) {
         trail.shift();
       }
     }
@@ -1086,21 +1113,23 @@ export class SkyfangGameEngine {
   private updateWeaponsAndSystems(dt: number): void {
     const overdriveMul = this.overdriveTimer > 0 ? 1.35 : 1;
 
-    // 1. Primary Autocannon (continuous fire during combat)
+    // 1. 30mm Rotary Autocannon with tungsten-gold tracers & gunport muzzle flashes
     this.cannonTimer -= dt;
     if (this.cannonTimer <= 0) {
       this.cannonTimer = 1 / (this.build.cannonRate * overdriveMul);
       const count = this.build.cannonSpread;
-      const spreadAngle = count <= 2 ? 0.03 : 0.055;
+      const spreadAngle = count <= 2 ? 0.025 : 0.048;
       for (let i = 0; i < count; i++) {
         const offset = count === 1 ? 0 : i - (count - 1) / 2;
         const angle = -Math.PI / 2 + offset * spreadAngle;
-        const speed = 780 + this.build.piercingLevel * 120;
+        const speed = 840 + this.build.piercingLevel * 120;
         const crit = Math.random() < this.build.critChance;
         const dmg = this.build.cannonDamage * (crit ? this.build.critMultiplier : 1);
+        const mx = this.px + offset * 11;
+        const my = this.py - 24;
         this.playerBullets.push({
-          x: this.px + offset * 10,
-          y: this.py - 22,
+          x: mx,
+          y: my,
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed,
           damage: dmg,
@@ -1108,8 +1137,31 @@ export class SkyfangGameEngine {
           crit,
           hitIds: new Set(),
         });
+        if (i === 0 || i === count - 1) {
+          this.muzzleFlashes.push({ x: mx, y: my, life: 0.045, size: crit ? 8.5 : 6.5 });
+        }
+      }
+      // Faint cordite gunsmoke wisp
+      if (Math.random() < 0.35) {
+        this.particles.push({
+          x: this.px + (Math.random() - 0.5) * 14,
+          y: this.py - 20,
+          vx: (Math.random() - 0.5) * 18,
+          vy: 55,
+          size: 3,
+          endSize: 9,
+          life: 0.24,
+          maxLife: 0.24,
+          color: 'rgba(198, 206, 214, 0.24)',
+          kind: 'missile_smoke',
+        });
       }
       audio.playCannon(this.build.piercingLevel > 0);
+    }
+
+    for (let i = this.muzzleFlashes.length - 1; i >= 0; i--) {
+      this.muzzleFlashes[i].life -= dt;
+      if (this.muzzleFlashes[i].life <= 0) this.muzzleFlashes.splice(i, 1);
     }
 
     // 2. AI Stealth Wingmen autonomous burst fire
@@ -1123,7 +1175,7 @@ export class SkyfangGameEngine {
             x: wp.x,
             y: wp.y - 12,
             vx: 0,
-            vy: -760,
+            vy: -800,
             damage: this.build.cannonDamage * 0.65,
             pierceLeft: 0,
             crit: false,
@@ -1134,18 +1186,17 @@ export class SkyfangGameEngine {
       }
     }
 
-    // 3. CIWS Close-In Laser Interception System
+    // 3. CIWS Point-Defense Intercept System (crisp amber-white tracer bursts + flak puff)
     if (this.build.ciwsLevel > 0) {
       this.ciwsTimer -= dt;
       if (this.ciwsTimer <= 0) {
-        const range = 115 + this.build.ciwsLevel * 28;
+        const range = 120 + this.build.ciwsLevel * 28;
         let bestIdx = -1;
         let bestScore = Infinity;
         for (let i = 0; i < this.enemyBullets.length; i++) {
           const eb = this.enemyBullets[i];
           const d = Math.hypot(eb.x - this.px, eb.y - this.py);
           if (d <= range) {
-            // Prioritize enemy homing missiles first!
             const weight = eb.homing ? d * 0.45 : d;
             if (weight < bestScore) {
               bestScore = weight;
@@ -1156,8 +1207,20 @@ export class SkyfangGameEngine {
         if (bestIdx >= 0) {
           const target = this.enemyBullets[bestIdx];
           this.enemyBullets.splice(bestIdx, 1);
-          this.ciwsBeams.push({ x1: this.px, y1: this.py - 6, x2: target.x, y2: target.y, life: 0.12 });
-          this.spawnSparks(target.x, target.y, '#58f3ff', 6);
+          this.ciwsBursts.push({ x1: this.px, y1: this.py - 6, x2: target.x, y2: target.y, life: 0.09 });
+          this.spawnShrapnel(target.x, target.y, '#ffe3a3', 5);
+          this.particles.push({
+            x: target.x,
+            y: target.y,
+            vx: 0,
+            vy: 20,
+            size: 5,
+            endSize: 13,
+            life: 0.28,
+            maxLife: 0.28,
+            color: 'rgba(65, 70, 78, 0.55)',
+            kind: 'smoke',
+          });
           audio.playCiws();
           this.addScore(35);
           this.ciwsTimer = Math.max(0.11, 0.36 - this.build.ciwsLevel * 0.085);
@@ -1174,9 +1237,9 @@ export class SkyfangGameEngine {
       }
     }
 
-    for (let i = this.ciwsBeams.length - 1; i >= 0; i--) {
-      this.ciwsBeams[i].life -= dt;
-      if (this.ciwsBeams[i].life <= 0) this.ciwsBeams.splice(i, 1);
+    for (let i = this.ciwsBursts.length - 1; i >= 0; i--) {
+      this.ciwsBursts[i].life -= dt;
+      if (this.ciwsBursts[i].life <= 0) this.ciwsBursts.splice(i, 1);
     }
   }
 
@@ -1186,17 +1249,18 @@ export class SkyfangGameEngine {
       y: this.py,
       vx: 0,
       vy: 0,
-      size: radius,
-      life: 0.36,
-      maxLife: 0.36,
-      color: '#63e8ff',
-      kind: 'emp',
+      size: 20,
+      endSize: radius,
+      life: 0.28,
+      maxLife: 0.28,
+      color: 'rgba(186, 224, 245, 0.52)',
+      kind: 'shock',
     });
     let cleared = 0;
     for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
       const eb = this.enemyBullets[i];
       if (Math.hypot(eb.x - this.px, eb.y - this.py) <= radius) {
-        this.spawnSparks(eb.x, eb.y, '#63e8ff', 4);
+        this.spawnShrapnel(eb.x, eb.y, '#d6eeff', 3);
         this.enemyBullets.splice(i, 1);
         cleared += 1;
       }
@@ -1207,24 +1271,24 @@ export class SkyfangGameEngine {
       }
     }
     if (cleared > 0) {
-      this.spawnFloatText(this.px, this.py - 40, `EMP 清除 ×${cleared}`, '#63e8ff', 1.1);
+      this.spawnFloatText(this.px, this.py - 40, `EMP 反制 ×${cleared}`, '#b8e8ff', 1.05);
     }
   }
 
   private getWingmanPositions(): Array<{ x: number; y: number }> {
     const count = this.build.wingmanCount;
     const offsets: Array<[number, number]> = [
-      [-46, 18],
-      [46, 18],
-      [-76, 36],
-      [76, 36],
+      [-54, 22],
+      [54, 22],
+      [-86, 42],
+      [86, 42],
     ];
     const result: Array<{ x: number; y: number }> = [];
     for (let i = 0; i < Math.min(count, offsets.length); i++) {
       const [ox, oy] = offsets[i];
       result.push({
-        x: Math.max(18, Math.min(PLAYFIELD_W - 18, this.px + ox)),
-        y: Math.max(50, Math.min(PLAYFIELD_H - 30, this.py + oy + Math.sin(this.durationSec * 4 + i) * 4)),
+        x: Math.max(20, Math.min(PLAYFIELD_W - 20, this.px + ox)),
+        y: Math.max(50, Math.min(this.worldH - 30, this.py + oy + Math.sin(this.durationSec * 4 + i) * 3.5)),
       });
     }
     return result;
@@ -1233,7 +1297,7 @@ export class SkyfangGameEngine {
   private collectValidTargets(): Array<{ enemyId: number; partId?: string; x: number; y: number }> {
     const out: Array<{ enemyId: number; partId?: string; x: number; y: number }> = [];
     for (const en of this.enemies) {
-      if (en.y < -10 || en.y > PLAYFIELD_H + 10) continue;
+      if (en.y < -10 || en.y > this.worldH + 10) continue;
       if (en.parts && en.parts.length > 0) {
         for (const part of en.parts) {
           if (part.destroyed) continue;
@@ -1248,7 +1312,6 @@ export class SkyfangGameEngine {
   }
 
   private updateRadarLocks(dt: number): void {
-    // Prune invalid locks
     this.locks = this.locks.filter((l) => {
       const en = this.enemies.find((e) => e.id === l.enemyId);
       if (!en) return false;
@@ -1259,7 +1322,6 @@ export class SkyfangGameEngine {
       return true;
     });
 
-    // Advance locking progress
     for (const l of this.locks) {
       if (l.progress < 1) {
         l.progress = Math.min(1, l.progress + dt * 5.2);
@@ -1269,16 +1331,13 @@ export class SkyfangGameEngine {
     const targets = this.collectValidTargets();
     if (targets.length === 0) return;
 
-    // Acquire new locks within forward radar cone
     const lockRate = this.build.lockSpeed * (this.overdriveTimer > 0 ? 1.5 : 1);
     this.lockScanAccum += dt * lockRate;
 
     while (this.lockScanAccum >= 1 && this.locks.length < this.build.maxLocks) {
       this.lockScanAccum -= 1;
-      // Prefer targets inside forward radar sector ahead of player, allow stacking locks on Boss parts!
       const inCone = targets.filter((t) => t.y < this.py + 90);
       const pool = inCone.length > 0 ? inCone : targets;
-      // Pick target with fewest existing locks first so locks fan across formations
       let best = pool[0];
       let bestCount = Infinity;
       let bestDist = Infinity;
@@ -1305,7 +1364,6 @@ export class SkyfangGameEngine {
       }
     }
 
-    // Auto-salvo trigger when enabled and locks reach full capacity (or all targets locked for a beat)
     if (this.autoSalvo && this.salvoCooldown <= 0) {
       const ready = this.locks.filter((l) => l.progress >= 1);
       if (ready.length >= this.build.maxLocks || (ready.length >= 4 && ready.length >= targets.length)) {
@@ -1322,19 +1380,19 @@ export class SkyfangGameEngine {
     for (let i = 0; i < count; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       const fanAngle = -Math.PI / 2 + side * (0.42 + (i % 4) * 0.18);
-      const initSpeed = 240 + (i % 3) * 30;
+      const initSpeed = 235 + (i % 3) * 28;
       this.missiles.push({
-        x: this.px + side * (14 + (i % 3) * 5),
-        y: this.py + 4,
+        x: this.px + side * (16 + (i % 3) * 5),
+        y: this.py + 6,
         vx: Math.cos(fanAngle) * initSpeed,
         vy: Math.sin(fanAngle) * initSpeed,
-        speed: 590,
+        speed: 600,
         damage: this.build.missileDamage,
         blastRadius: this.build.missileBlastRadius,
         targetEnemyId: targets[i].enemyId,
         targetPartId: targets[i].partId,
         life: 3.4,
-        trail: [],
+        smokeAccum: 0,
         cluster: this.build.missileCluster,
       });
     }
@@ -1349,7 +1407,6 @@ export class SkyfangGameEngine {
         continue;
       }
 
-      // Resolve target coordinates (retarget if original died)
       let tx = m.x;
       let ty = m.y - 220;
       let targetEn = this.enemies.find((e) => e.id === m.targetEnemyId);
@@ -1381,15 +1438,14 @@ export class SkyfangGameEngine {
           ty = targetEn.y;
         }
 
-        // Smooth curved homing steering
         const desired = Math.atan2(ty - m.y, tx - m.x);
         const current = Math.atan2(m.vy, m.vx);
         let diff = desired - current;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        const turnRate = 9.5 * dt;
+        const turnRate = 9.6 * dt;
         const nextAngle = current + Math.max(-turnRate, Math.min(turnRate, diff));
-        const nextSpeed = Math.min(m.speed, Math.hypot(m.vx, m.vy) + 640 * dt);
+        const nextSpeed = Math.min(m.speed, Math.hypot(m.vx, m.vy) + 650 * dt);
         m.vx = Math.cos(nextAngle) * nextSpeed;
         m.vy = Math.sin(nextAngle) * nextSpeed;
       }
@@ -1397,14 +1453,25 @@ export class SkyfangGameEngine {
       m.x += m.vx * dt;
       m.y += m.vy * dt;
 
-      // Dense white curling smoke ribbon
-      m.trail.push({ x: m.x, y: m.y, alpha: 0.85 });
-      for (const pt of m.trail) pt.alpha -= dt * 2.2;
-      while (m.trail.length > 18 || (m.trail.length > 0 && m.trail[0].alpha <= 0)) {
-        m.trail.shift();
+      // Billowing organic grey-white exhaust smoke puffs (replaces stiff white lines!)
+      m.smokeAccum += dt;
+      while (m.smokeAccum >= 0.016) {
+        m.smokeAccum -= 0.016;
+        const ang = Math.atan2(m.vy, m.vx);
+        this.particles.push({
+          x: m.x - Math.cos(ang) * 7 + (Math.random() - 0.5) * 2.5,
+          y: m.y - Math.sin(ang) * 7 + (Math.random() - 0.5) * 2.5,
+          vx: (Math.random() - 0.5) * 16,
+          vy: 28 + Math.random() * 18,
+          size: 3.2 + Math.random() * 1.4,
+          endSize: 10.5 + Math.random() * 4,
+          life: 0.44 + Math.random() * 0.14,
+          maxLife: 0.58,
+          color: 'rgba(226, 232, 238, 0.52)',
+          kind: 'missile_smoke',
+        });
       }
 
-      // Check impact
       let hit = false;
       for (const en of this.enemies) {
         if (en.parts && en.parts.length > 0) {
@@ -1440,7 +1507,6 @@ export class SkyfangGameEngine {
     this.damageEnemy(primaryEnemy, m.damage, primaryPart, true);
     this.spawnExplosion(ex, ey, m.blastRadius > 52 ? 'medium' : 'small');
 
-    // Splash damage to nearby targets
     if (m.blastRadius > 32) {
       for (const en of this.enemies) {
         if (en.id === primaryEnemy.id && !en.parts) continue;
@@ -1468,32 +1534,28 @@ export class SkyfangGameEngine {
       }
     }
 
-    // Check wave completion
     if (this.waveSpawnQueue.length === 0 && this.enemies.length === 0) {
       this.waveTransitionDelay += dt;
       if (this.waveTransitionDelay >= 1.1) {
         this.waveTransitionDelay = 0;
 
-        // Did we just defeat Theater 4 Boss in standard campaign?
         if (!this.endlessMode && this.theaterIndex === THEATERS.length - 1 && this.waveInTheater === 5) {
           this.finishRun(true);
           return;
         }
 
-        // Open Tactical Airdrop Selection (3..6 choices)
         this.openAirdropSelection();
       }
     }
   }
 
   private openAirdropSelection(): void {
-    const slotCount = 3 + this.saveRef.hangar.airdropSlots; // 3..6 choices!
+    const slotCount = 3 + this.saveRef.hangar.airdropSlots;
     const eligible = AIRDROP_UPGRADES.filter((u) => {
       if (u.maxStacks === 0) return true;
       return (this.upgradeCounts.get(u.id) ?? 0) < u.maxStacks;
     });
 
-    // Guarantee mix of tactical/ace modules + at least 1 overclock option when appropriate
     const nonOc = eligible.filter((u) => u.category !== 'overclock');
     const oc = eligible.filter((u) => u.category === 'overclock');
 
@@ -1510,7 +1572,6 @@ export class SkyfangGameEngine {
     const shuffledMain = shuffle(nonOc);
     const shuffledOc = shuffle(oc);
 
-    // Reserve 1 slot for Overclock in later waves or when main pool runs low
     const wantOc = this.globalWave >= 4 || shuffledMain.length < slotCount ? 1 : 0;
     for (let i = 0; i < Math.min(slotCount - wantOc, shuffledMain.length); i++) {
       chosen.push(shuffledMain[i]);
@@ -1528,7 +1589,6 @@ export class SkyfangGameEngine {
 
   private getBossPartPos(boss: EnemyEntity, part: BossPartState): { x: number; y: number } {
     if (boss.dualAce) {
-      // Twin Red Fox ace fighters weave independently across the airspace!
       const t = boss.age * 1.45 + part.phaseOffset;
       return {
         x: PLAYFIELD_W / 2 + Math.sin(t) * 168,
@@ -1552,21 +1612,40 @@ export class SkyfangGameEngine {
         continue;
       }
 
+      // Damaged aircraft trail realistic dark engine smoke
+      if (en.hp < en.maxHp * 0.5) {
+        en.damageSmokeTimer -= dt;
+        if (en.damageSmokeTimer <= 0) {
+          en.damageSmokeTimer = 0.09;
+          this.particles.push({
+            x: en.x + (Math.random() - 0.5) * 10,
+            y: en.y - 8,
+            vx: (Math.random() - 0.5) * 18,
+            vy: -24,
+            size: 5,
+            endSize: 16,
+            life: 0.52,
+            maxLife: 0.52,
+            color: 'rgba(34, 38, 44, 0.62)',
+            kind: 'smoke',
+          });
+        }
+      }
+
       if (en.kind === 'interceptor') {
         en.x += (en.vx + Math.sin(en.age * 3 + en.patternSeed) * 65) * dt;
         en.y += en.vy * dt;
         en.fireTimer -= dt;
-        if (en.fireTimer <= 0 && en.y > 40 && en.y < PLAYFIELD_H - 180) {
+        if (en.fireTimer <= 0 && en.y > 40 && en.y < this.worldH - 180) {
           en.fireTimer = Math.max(1.15, 2.0 - this.globalWave * 0.035);
-          this.fireAimedBullet(en.x, en.y + 20, 265, 11, '#ff734a');
+          this.fireAimedBullet(en.x, en.y + 20, 265, 11);
         }
       } else if (en.kind === 'bomber') {
         en.x += Math.sin(en.age * 1.4 + en.patternSeed) * 48 * dt;
         en.y += (en.y < 180 ? en.vy : en.vy * 0.55) * dt;
         en.fireTimer -= dt;
-        if (en.fireTimer <= 0 && en.y > 35 && en.y < PLAYFIELD_H - 200) {
+        if (en.fireTimer <= 0 && en.y > 35 && en.y < this.worldH - 200) {
           en.fireTimer = Math.max(1.5, 2.35 - this.globalWave * 0.03);
-          // Fires 3-way spread + 1 slow homing missile (great for flares & CIWS!)
           for (const angOff of [-0.28, 0, 0.28]) {
             const ang = Math.PI / 2 + angOff;
             this.enemyBullets.push({
@@ -1575,10 +1654,9 @@ export class SkyfangGameEngine {
               y: en.y + 24,
               vx: Math.cos(ang) * 215,
               vy: Math.sin(ang) * 215,
-              radius: 5.5,
+              radius: 5.2,
               damage: 13,
               life: 6,
-              color: '#ff9642',
               grazed: false,
             });
           }
@@ -1587,18 +1665,17 @@ export class SkyfangGameEngine {
           }
         }
       } else if (en.kind === 'ace_fox') {
-        // High-speed maneuvering ace that telegraphs sniper lasers 0.9s before firing!
         en.x += Math.sin(en.age * 2.5 + en.patternSeed) * 145 * dt;
         en.y += (en.y < 210 ? en.vy : 26) * dt;
         en.fireTimer -= dt;
-        if (en.fireTimer <= 0 && en.y > 45 && en.y < PLAYFIELD_H - 220) {
+        if (en.fireTimer <= 0 && en.y > 45 && en.y < this.worldH - 220) {
           en.fireTimer = 2.6;
-          this.spawnTelegraphLaser(en.id, en.x, en.y + 24, this.px, this.py, 14, '#ff4848');
+          this.spawnTelegraphLaser(en.id, en.x, en.y + 24, this.px, this.py, 14, '#ff5238');
         }
       }
 
       en.x = Math.max(32, Math.min(PLAYFIELD_W - 32, en.x));
-      if (en.y > PLAYFIELD_H + 85) {
+      if (en.y > this.worldH + 90) {
         this.enemies.splice(i, 1);
         this.waveClearedCount += 1;
       }
@@ -1625,22 +1702,36 @@ export class SkyfangGameEngine {
       const pos = this.getBossPartPos(boss, part);
 
       if (part.destroyed) {
-        // Destroyed wing hardpoints emit persistent dark smoke & sparks!
         if (!boss.dualAce) {
           part.smokeTimer -= dt;
           if (part.smokeTimer <= 0) {
-            part.smokeTimer = 0.08;
+            part.smokeTimer = 0.065;
             this.particles.push({
               x: pos.x + (Math.random() - 0.5) * 12,
               y: pos.y + (Math.random() - 0.5) * 10,
-              vx: (Math.random() - 0.5) * 28,
-              vy: 45 + Math.random() * 35,
-              size: 10 + Math.random() * 10,
-              life: 0.72,
-              maxLife: 0.72,
-              color: 'rgba(32, 36, 44, 0.72)',
+              vx: (Math.random() - 0.5) * 26,
+              vy: 42 + Math.random() * 38,
+              size: 8 + Math.random() * 6,
+              endSize: 26 + Math.random() * 10,
+              life: 0.78,
+              maxLife: 0.78,
+              color: 'rgba(28, 30, 36, 0.78)',
               kind: 'smoke',
             });
+            if (Math.random() < 0.3) {
+              this.particles.push({
+                x: pos.x + (Math.random() - 0.5) * 8,
+                y: pos.y,
+                vx: (Math.random() - 0.5) * 50,
+                vy: 30 + Math.random() * 40,
+                size: 2.2,
+                endSize: 0.8,
+                life: 0.28,
+                maxLife: 0.28,
+                color: '#ff9638',
+                kind: 'shrapnel',
+              });
+            }
           }
         }
         continue;
@@ -1659,10 +1750,9 @@ export class SkyfangGameEngine {
               y: pos.y + 14,
               vx: Math.cos(ang) * 230,
               vy: Math.sin(ang) * 230,
-              radius: 5.5,
+              radius: 5.2,
               damage: 14,
               life: 6,
-              color: '#ff9642',
               grazed: false,
             });
           }
@@ -1673,7 +1763,7 @@ export class SkyfangGameEngine {
           }
         } else if (part.weaponType === 'laser') {
           part.fireTimer = 3.1;
-          this.spawnTelegraphLaser(boss.id, pos.x, pos.y + 16, this.px, this.py, 22, '#ff4252');
+          this.spawnTelegraphLaser(boss.id, pos.x, pos.y + 16, this.px, this.py, 22, '#ff4838');
         } else if (part.weaponType === 'burst') {
           part.fireTimer = 1.95;
           const bullets = 10;
@@ -1685,16 +1775,15 @@ export class SkyfangGameEngine {
               y: pos.y,
               vx: Math.cos(ang) * 205,
               vy: Math.sin(ang) * 205,
-              radius: 5.5,
+              radius: 5.2,
               damage: 14,
               life: 6,
-              color: '#ff5d7a',
               grazed: false,
             });
           }
         } else if (part.weaponType === 'ace') {
           part.fireTimer = 2.1;
-          this.spawnTelegraphLaser(boss.id, pos.x, pos.y + 18, this.px, this.py, 15, '#ff6838');
+          this.spawnTelegraphLaser(boss.id, pos.x, pos.y + 18, this.px, this.py, 15, '#ff5c38');
           const base = Math.atan2(this.py - pos.y, this.px - pos.x);
           for (const off of [-0.22, 0.22]) {
             this.enemyBullets.push({
@@ -1706,7 +1795,6 @@ export class SkyfangGameEngine {
               radius: 5,
               damage: 13,
               life: 5,
-              color: '#ffb04f',
               grazed: false,
             });
           }
@@ -1715,7 +1803,7 @@ export class SkyfangGameEngine {
     }
   }
 
-  private fireAimedBullet(x: number, y: number, speed: number, damage: number, color: string): void {
+  private fireAimedBullet(x: number, y: number, speed: number, damage: number): void {
     const ang = Math.atan2(this.py - y, this.px - x);
     this.enemyBullets.push({
       id: this.nextId++,
@@ -1723,10 +1811,9 @@ export class SkyfangGameEngine {
       y,
       vx: Math.cos(ang) * speed,
       vy: Math.sin(ang) * speed,
-      radius: 5,
+      radius: 4.8,
       damage,
       life: 6,
-      color,
       grazed: false,
     });
   }
@@ -1739,12 +1826,12 @@ export class SkyfangGameEngine {
       y,
       vx: Math.cos(ang) * speed,
       vy: Math.sin(ang) * speed,
-      radius: 6.5,
+      radius: 6.2,
       damage,
       homing: true,
       speed,
       life: 4.8,
-      color: '#ff3b4e',
+      smokeAccum: 0,
       grazed: false,
     });
   }
@@ -1759,7 +1846,7 @@ export class SkyfangGameEngine {
     color: string,
   ): void {
     const ang = Math.atan2(ty - y1, tx - x1);
-    const len = 960;
+    const len = Math.max(1000, this.worldH + 260);
     this.warnings.push({
       id: this.nextId++,
       x1,
@@ -1767,12 +1854,10 @@ export class SkyfangGameEngine {
       x2: x1 + Math.cos(ang) * len,
       y2: y1 + Math.sin(ang) * len,
       width,
-      timer: 0.9, // Strict 0.9s fair telegraph window!
+      timer: 0.9,
       duration: 0.9,
       color,
       ownerId,
-      kind: 'laser',
-      fired: false,
     });
   }
 
@@ -1840,35 +1925,28 @@ export class SkyfangGameEngine {
       f.vx *= 0.96;
       f.vy += 45 * dt;
 
-      // Glowing smoke spark trail behind each flare
-      if (Math.random() < 0.45) {
+      // Trailing grey-white magnesium flare smoke ribbon
+      f.smokeAccum += dt;
+      while (f.smokeAccum >= 0.025) {
+        f.smokeAccum -= 0.025;
         this.particles.push({
-          x: f.x,
-          y: f.y,
-          vx: (Math.random() - 0.5) * 20,
-          vy: 30,
-          size: 3.5,
-          life: 0.28,
-          maxLife: 0.28,
-          color: '#ffbe66',
-          kind: 'fire',
+          x: f.x + (Math.random() - 0.5) * 2,
+          y: f.y + (Math.random() - 0.5) * 2,
+          vx: (Math.random() - 0.5) * 14,
+          vy: 18 + Math.random() * 14,
+          size: 3,
+          endSize: 10,
+          life: 0.45,
+          maxLife: 0.45,
+          color: 'rgba(218, 224, 232, 0.46)',
+          kind: 'missile_smoke',
         });
       }
 
       if (f.blastPending && f.life < f.maxLife * 0.52) {
         f.blastPending = false;
         const r = 68 + this.build.flareBlastLevel * 22;
-        this.particles.push({
-          x: f.x,
-          y: f.y,
-          vx: 0,
-          vy: 0,
-          size: r,
-          life: 0.24,
-          maxLife: 0.24,
-          color: '#ff8a38',
-          kind: 'ring',
-        });
+        this.spawnExplosion(f.x, f.y, 'small');
         for (let b = this.enemyBullets.length - 1; b >= 0; b--) {
           if (Math.hypot(this.enemyBullets[b].x - f.x, this.enemyBullets[b].y - f.y) <= r) {
             this.enemyBullets.splice(b, 1);
@@ -1886,7 +1964,6 @@ export class SkyfangGameEngine {
   }
 
   private updateProjectiles(dt: number): void {
-    // Player bullets
     for (let i = this.playerBullets.length - 1; i >= 0; i--) {
       const b = this.playerBullets[i];
       b.x += b.vx * dt;
@@ -1906,25 +1983,19 @@ export class SkyfangGameEngine {
             const pos = this.getBossPartPos(en, part);
             if (Math.hypot(b.x - pos.x, b.y - pos.y) <= part.radius + 6) {
               this.damageEnemy(en, b.damage, part, b.crit);
-              this.spawnSparks(b.x, b.y, b.crit ? '#ffd45e' : '#73eeff', 4);
+              this.spawnShrapnel(b.x, b.y, b.crit ? '#fff0b8' : '#ffb85c', 4);
               b.hitIds.add(en.id);
-              if (b.pierceLeft > 0) {
-                b.pierceLeft -= 1;
-              } else {
-                consumed = true;
-              }
+              if (b.pierceLeft > 0) b.pierceLeft -= 1;
+              else consumed = true;
               break;
             }
           }
         } else if (Math.hypot(b.x - en.x, b.y - en.y) <= en.radius + 6) {
           this.damageEnemy(en, b.damage, undefined, b.crit);
-          this.spawnSparks(b.x, b.y, b.crit ? '#ffd45e' : '#73eeff', 4);
+          this.spawnShrapnel(b.x, b.y, b.crit ? '#fff0b8' : '#ffb85c', 4);
           b.hitIds.add(en.id);
-          if (b.pierceLeft > 0) {
-            b.pierceLeft -= 1;
-          } else {
-            consumed = true;
-          }
+          if (b.pierceLeft > 0) b.pierceLeft -= 1;
+          else consumed = true;
         }
 
         if (consumed) break;
@@ -1933,7 +2004,6 @@ export class SkyfangGameEngine {
       if (consumed) this.playerBullets.splice(i, 1);
     }
 
-    // Enemy bullets & homing missiles
     const jetHitbox = JET_SPECS[this.jetId].hitboxRadius;
     const grazeOuter = jetHitbox + 26 + this.build.grazeRadiusBonus;
 
@@ -1945,7 +2015,6 @@ export class SkyfangGameEngine {
         let tx = this.px;
         let ty = this.py;
 
-        // If lured by player thermal flare, steer straight into flare and detonate harmlessly!
         if (eb.luredByFlareId) {
           const flare = this.flares.find((f) => f.id === eb.luredByFlareId);
           if (flare) {
@@ -1969,17 +2038,21 @@ export class SkyfangGameEngine {
         eb.vx = Math.cos(nextA) * eb.speed;
         eb.vy = Math.sin(nextA) * eb.speed;
 
-        if (Math.random() < 0.45) {
+        // Billowing grey-white smoke behind enemy homing missiles
+        eb.smokeAccum = (eb.smokeAccum ?? 0) + dt;
+        while (eb.smokeAccum >= 0.025) {
+          eb.smokeAccum -= 0.025;
           this.particles.push({
-            x: eb.x,
-            y: eb.y,
-            vx: 0,
-            vy: 15,
-            size: 3.5,
-            life: 0.26,
-            maxLife: 0.26,
-            color: 'rgba(255, 220, 200, 0.55)',
-            kind: 'smoke',
+            x: eb.x - Math.cos(nextA) * 7,
+            y: eb.y - Math.sin(nextA) * 7,
+            vx: (Math.random() - 0.5) * 14,
+            vy: 14,
+            size: 3,
+            endSize: 8.5,
+            life: 0.36,
+            maxLife: 0.36,
+            color: 'rgba(205, 210, 218, 0.45)',
+            kind: 'missile_smoke',
           });
         }
       }
@@ -1992,7 +2065,7 @@ export class SkyfangGameEngine {
         eb.x < -40 ||
         eb.x > PLAYFIELD_W + 40 ||
         eb.y < -40 ||
-        eb.y > PLAYFIELD_H + 40
+        eb.y > this.worldH + 40
       ) {
         this.enemyBullets.splice(i, 1);
         continue;
@@ -2002,7 +2075,7 @@ export class SkyfangGameEngine {
         const d = Math.hypot(eb.x - this.px, eb.y - this.py);
         if (d <= jetHitbox + eb.radius) {
           this.damagePlayer(eb.damage);
-          this.spawnSparks(eb.x, eb.y, '#ff5940', 8);
+          this.spawnShrapnel(eb.x, eb.y, '#ff7a3c', 8);
           this.enemyBullets.splice(i, 1);
           continue;
         }
@@ -2020,36 +2093,35 @@ export class SkyfangGameEngine {
     this.addScore(65);
     audio.playGraze();
 
-    // Charge Tactical Overdrive & accelerate radar lock
-    const gain = (6.5 + this.build.grazeChargeBonus * 6.5);
+    const gain = 6.5 + this.build.grazeChargeBonus * 6.5;
     if (this.overdriveTimer <= 0) {
       this.overdriveCharge = Math.min(100, this.overdriveCharge + gain);
-      if (this.overdriveCharge >= 100) {
-        this.activateOverdrive();
-      }
+      if (this.overdriveCharge >= 100) this.activateOverdrive();
     }
     this.lockScanAccum += 0.55 + this.build.grazeChargeBonus * 0.5;
     if (this.build.grazeShieldRestore > 0) {
       this.shield = Math.min(this.build.maxShield, this.shield + this.build.grazeShieldRestore);
     }
 
-    // Crisp cyan electric graze sparks
-    for (let i = 0; i < 6; i++) {
+    // Restrained crisp shockwave slipstream spark at graze point (no cartoon neon circles)
+    for (let i = 0; i < 4; i++) {
       const a = Math.random() * Math.PI * 2;
-      const sp = 70 + Math.random() * 120;
+      const sp = 85 + Math.random() * 110;
       this.particles.push({
         x: gx,
         y: gy,
         vx: Math.cos(a) * sp,
         vy: Math.sin(a) * sp,
-        size: 2.8,
-        life: 0.22,
-        maxLife: 0.22,
-        color: '#5cf4ff',
-        kind: 'graze',
+        size: 1.8,
+        endSize: 0.6,
+        life: 0.16,
+        maxLife: 0.16,
+        color: '#d8f4ff',
+        kind: 'graze_arc',
+        angle: a,
       });
     }
-    this.spawnFloatText(gx, gy - 14, 'GRAZE!', '#66f5ff', 0.9);
+    this.spawnFloatText(gx, gy - 14, 'GRAZE', '#bfe8ff', 0.85);
   }
 
   private activateOverdrive(): void {
@@ -2057,7 +2129,7 @@ export class SkyfangGameEngine {
     this.overdriveCharge = 100;
     this.salvoCooldown = 0;
     audio.playUpgradeConfirm();
-    this.spawnFloatText(this.px, this.py - 44, '⚡ 战术超载启动!', '#5cf4ff', 1.35);
+    this.spawnFloatText(this.px, this.py - 44, '战术超载启动', '#ffe294', 1.2);
     this.pushAwacs('AWACS 天眼', 'ace', '擦弹电容满载！【战术超载】激活，火控与多锁雷达全面增压！');
   }
 
@@ -2077,7 +2149,6 @@ export class SkyfangGameEngine {
       if (this.shield <= 0 && this.build.empLevel > 0) {
         this.triggerEmpShockwave(230);
       }
-
       if (overflow > 0) {
         this.hull = Math.max(0, this.hull - overflow);
         this.hullFlash = 1;
@@ -2107,7 +2178,7 @@ export class SkyfangGameEngine {
       if (part.destroyed) return;
       part.hp -= damage;
       part.flash = 1;
-      en.flash = 0.4;
+      en.flash = 0.35;
 
       if (part.hp <= 0) {
         part.hp = 0;
@@ -2118,17 +2189,15 @@ export class SkyfangGameEngine {
         this.triggerShake(11, 0.36);
         this.bumpCombo(5);
         this.addScore(1200);
-        this.spawnFloatText(pos.x, pos.y - 16, `${part.name} 摧毁!`, '#ffca57', 1.25);
+        this.spawnFloatText(pos.x, pos.y - 16, `${part.name} 摧毁`, '#ffd070', 1.18);
         this.pushAwacs('AWACS 天眼', 'ace', `漂亮！敌舰【${part.name}】已炸毁，该侧火力永久失效！`);
 
-        // Check if boss defeated: either all cores destroyed or all parts destroyed
         const remainingCores = en.parts.filter((p) => p.isCore && !p.destroyed);
         const remainingAny = en.parts.filter((p) => !p.destroyed);
         if (remainingCores.length === 0 || remainingAny.length === 0) {
           this.killEnemy(en);
         }
       }
-      // Keep aggregate boss HP synced
       en.hp = en.parts.reduce((acc, p) => acc + Math.max(0, p.hp), 0);
       return;
     }
@@ -2136,7 +2205,7 @@ export class SkyfangGameEngine {
     en.hp -= damage;
     en.flash = 1;
     if (isHeavyHit && Math.random() < 0.35) {
-      this.spawnFloatText(en.x, en.y - 16, `${Math.round(damage)}`, '#ffd569', 0.92);
+      this.spawnFloatText(en.x, en.y - 16, `${Math.round(damage)}`, '#ffd57a', 0.88);
     }
     if (en.hp <= 0) {
       this.killEnemy(en);
@@ -2163,7 +2232,6 @@ export class SkyfangGameEngine {
       this.spawnExplosion(en.x, en.y, 'boss');
       this.hitstopTimer = 0.06;
       this.triggerShake(15, 0.55);
-      // Clear enemy bullets on Boss kill for huge catharsis
       this.enemyBullets = [];
       this.warnings = [];
       this.lasers = [];
@@ -2199,61 +2267,131 @@ export class SkyfangGameEngine {
     }
   }
 
-  private spawnSparks(x: number, y: number, color: string, count: number): void {
+  private spawnShrapnel(x: number, y: number, color: string, count: number): void {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const sp = 60 + Math.random() * 140;
+      const sp = 85 + Math.random() * 195;
       this.particles.push({
         x,
         y,
         vx: Math.cos(a) * sp,
         vy: Math.sin(a) * sp,
-        size: 2.2 + Math.random() * 2,
-        life: 0.2 + Math.random() * 0.16,
-        maxLife: 0.36,
+        size: 1.8 + Math.random() * 1.4,
+        endSize: 0.4,
+        life: 0.22 + Math.random() * 0.18,
+        maxLife: 0.4,
         color,
-        kind: 'spark',
+        kind: 'shrapnel',
+        angle: a,
       });
     }
   }
 
+  /**
+   * Multi-layered realistic aerial explosion:
+   * 1. Blinding white-orange ignition flash core
+   * 2. Rolling turbulent orange-red fireball billows
+   * 3. Expanding charcoal / dark-grey smoke clouds
+   * 4. High-velocity incandescent metallic shrapnel sparks
+   */
   private spawnExplosion(x: number, y: number, scale: 'small' | 'medium' | 'boss'): void {
     audio.playExplosion(scale);
-    const count = scale === 'boss' ? 42 : scale === 'medium' ? 20 : 11;
-    const maxR = scale === 'boss' ? 115 : scale === 'medium' ? 58 : 34;
+    const mult = scale === 'boss' ? 2.15 : scale === 'medium' ? 1.3 : 0.85;
 
+    // Layer 1: Instant blinding white-orange flash core
     this.particles.push({
       x,
       y,
       vx: 0,
       vy: 0,
-      size: maxR,
-      life: scale === 'boss' ? 0.45 : 0.28,
-      maxLife: scale === 'boss' ? 0.45 : 0.28,
-      color: '#ff9f43',
-      kind: 'ring',
+      size: 14 * mult,
+      endSize: 38 * mult,
+      life: 0.11,
+      maxLife: 0.11,
+      color: '#fff6de',
+      kind: 'flash',
     });
 
-    for (let i = 0; i < count; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = (scale === 'boss' ? 95 : 55) + Math.random() * (scale === 'boss' ? 220 : 130);
-      const isSmoke = i % 3 === 0;
+    // Subtle atmospheric blast shockwave (hairline translucent air ring, NOT yellow cartoon circle)
+    if (scale !== 'small') {
       this.particles.push({
-        x: x + (Math.random() - 0.5) * 14,
-        y: y + (Math.random() - 0.5) * 14,
+        x,
+        y,
+        vx: 0,
+        vy: 0,
+        size: 10 * mult,
+        endSize: 56 * mult,
+        life: 0.24,
+        maxLife: 0.24,
+        color: 'rgba(255, 224, 184, 0.34)',
+        kind: 'shock',
+      });
+    }
+
+    // Layer 3: Expanding charcoal/dark-grey thick smoke billows (spawned beneath fireballs)
+    const smokeCount = scale === 'boss' ? 18 : scale === 'medium' ? 10 : 6;
+    for (let i = 0; i < smokeCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const dist = Math.random() * 14 * mult;
+      const sp = (20 + Math.random() * 58) * mult;
+      const shade = 26 + Math.floor(Math.random() * 28);
+      this.particles.push({
+        x: x + Math.cos(a) * dist,
+        y: y + Math.sin(a) * dist,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp + 24,
+        size: (9 + Math.random() * 7) * mult,
+        endSize: (24 + Math.random() * 14) * mult,
+        life: 0.65 + Math.random() * 0.42,
+        maxLife: 1.07,
+        color: `rgba(${shade}, ${shade + 2}, ${shade + 5}, 0.72)`,
+        kind: 'smoke',
+      });
+    }
+
+    // Layer 2: Rolling turbulent orange-red fireball billows
+    const fireCount = scale === 'boss' ? 16 : scale === 'medium' ? 9 : 5;
+    for (let i = 0; i < fireCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const dist = Math.random() * 11 * mult;
+      const sp = (18 + Math.random() * 68) * mult;
+      this.particles.push({
+        x: x + Math.cos(a) * dist,
+        y: y + Math.sin(a) * dist,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp + 12,
+        size: (7 + Math.random() * 6) * mult,
+        endSize: (16 + Math.random() * 9) * mult,
+        life: 0.28 + Math.random() * 0.2,
+        maxLife: 0.48,
+        color: i % 2 === 0 ? '#ff9d3b' : '#e04218',
+        kind: 'fireball',
+      });
+    }
+
+    // Layer 4: Fast streaking glowing metallic shrapnel sparks
+    const sparkCount = scale === 'boss' ? 28 : scale === 'medium' ? 14 : 8;
+    for (let i = 0; i < sparkCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = (110 + Math.random() * 240) * Math.sqrt(mult);
+      this.particles.push({
+        x,
+        y,
         vx: Math.cos(a) * sp,
         vy: Math.sin(a) * sp,
-        size: isSmoke ? 12 + Math.random() * 14 : 4 + Math.random() * 7,
-        life: isSmoke ? 0.65 : 0.34 + Math.random() * 0.22,
-        maxLife: isSmoke ? 0.65 : 0.56,
-        color: isSmoke ? 'rgba(42, 48, 56, 0.72)' : i % 2 === 0 ? '#ffd26a' : '#ff6b2e',
-        kind: isSmoke ? 'smoke' : 'fire',
+        size: 1.8 + Math.random() * 1.4,
+        endSize: 0.5,
+        life: 0.26 + Math.random() * 0.26,
+        maxLife: 0.52,
+        color: i % 3 === 0 ? '#fff2c4' : '#ff9438',
+        kind: 'shrapnel',
+        angle: a,
       });
     }
   }
 
   private spawnFloatText(x: number, y: number, text: string, color: string, scale = 1): void {
-    this.floatTexts.push({ x, y, vy: -46, text, color, life: 0.9, scale });
+    this.floatTexts.push({ x, y, vy: -44, text, color, life: 0.85, scale });
   }
 
   private updateParticles(dt: number): void {
@@ -2262,9 +2400,12 @@ export class SkyfangGameEngine {
       p.life -= dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      if (p.kind === 'fire' || p.kind === 'spark') {
-        p.vx *= 0.94;
-        p.vy *= 0.94;
+      if (p.kind === 'shrapnel') {
+        p.vx *= 0.93;
+        p.vy *= 0.93;
+      } else if (p.kind === 'fireball' || p.kind === 'smoke') {
+        p.vx *= 0.95;
+        p.vy *= 0.96;
       }
       if (p.life <= 0) this.particles.splice(i, 1);
     }
@@ -2409,10 +2550,10 @@ export class SkyfangGameEngine {
       ctx.translate(sx, sy);
     }
 
-    // Layer 1: Seamless satellite theater terrain + tactical radar grid
-    assetManager.drawTheaterBackground(ctx, theater.id, PLAYFIELD_W, PLAYFIELD_H, this.scrollY);
+    // Layer 1: Seamless satellite theater terrain
+    assetManager.drawTheaterBackground(ctx, theater.id, PLAYFIELD_W, this.worldH, this.scrollY);
 
-    // Layer 2: Mid-altitude drifting cloud shadows & stratus layers
+    // Layer 2: Mid-altitude drifting cloud shadows & soft stratus
     for (const c of this.clouds) {
       if (c.layer !== 'mid') continue;
       ctx.save();
@@ -2423,7 +2564,7 @@ export class SkyfangGameEngine {
       ctx.fill();
 
       ctx.fillStyle = theater.palette.cloudLight;
-      ctx.globalAlpha = c.alpha * 0.9;
+      ctx.globalAlpha = c.alpha * 0.85;
       ctx.beginPath();
       ctx.ellipse(c.x, c.y, c.rx * 0.92, c.ry * 0.85, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -2431,32 +2572,34 @@ export class SkyfangGameEngine {
     }
 
     if (this.mode !== 'title') {
-      this.renderRadarSector(ctx);
       this.renderContrails(ctx);
       this.renderWarningsAndLasers(ctx);
-      this.renderFlares(ctx);
+      this.renderSmokeAndExplosions(ctx, 'under');
       this.renderEnemies(ctx);
       this.renderMissiles(ctx);
+      this.renderFlares(ctx);
       this.renderPlayerBullets(ctx);
       this.renderWingmen(ctx);
       this.renderPlayer(ctx);
-      this.renderCiwsBeams(ctx);
+      this.renderMilitaryHudArc(ctx);
+      this.renderCiwsBursts(ctx);
       this.renderEnemyBullets(ctx);
+      this.renderSmokeAndExplosions(ctx, 'over');
       this.renderRadarLocks(ctx);
-      this.renderParticlesAndTexts(ctx);
+      this.renderFloatTexts(ctx);
     } else {
-      // Title screen ambient patrol jet flyover
-      const idleX = PLAYFIELD_W / 2 + Math.sin(performance.now() * 0.0012) * 65;
-      const idleY = PLAYFIELD_H * 0.62 + Math.cos(performance.now() * 0.0016) * 18;
-      const idleBank = Math.cos(performance.now() * 0.0012) * 0.35;
-      assetManager.drawJet(ctx, this.jetId, idleX, idleY, 76, idleBank, 0, 0.75);
+      // Title screen ambient realistic patrol flyover
+      const idleX = PLAYFIELD_W / 2 + Math.sin(performance.now() * 0.0011) * 65;
+      const idleY = this.worldH * 0.64 + Math.cos(performance.now() * 0.0015) * 16;
+      const idleBank = Math.cos(performance.now() * 0.0011) * 0.3;
+      assetManager.drawJet(ctx, this.jetId, idleX, idleY, 76, idleBank, 0, 0.8);
     }
 
-    // Layer 3: Foreground fast-passing high-altitude mist wisps
+    // Layer 3: Foreground high-altitude mist wisps
     for (const c of this.clouds) {
       if (c.layer !== 'fore') continue;
       ctx.save();
-      ctx.fillStyle = 'rgba(215, 240, 255, 0.11)';
+      ctx.fillStyle = 'rgba(215, 232, 245, 0.09)';
       ctx.globalAlpha = c.alpha;
       ctx.beginPath();
       ctx.ellipse(c.x, c.y, c.rx, c.ry * 0.55, 0, 0, Math.PI * 2);
@@ -2464,64 +2607,65 @@ export class SkyfangGameEngine {
       ctx.restore();
     }
 
-    // Screen-edge combat feedback (cyan shield flash / red hull damage flash)
+    // Restrained edge vignette feedback ONLY on hull impact
     if (this.hullFlash > 0) {
       const grad = ctx.createRadialGradient(
         PLAYFIELD_W / 2,
-        PLAYFIELD_H / 2,
+        this.worldH / 2,
         PLAYFIELD_W * 0.25,
         PLAYFIELD_W / 2,
-        PLAYFIELD_H / 2,
-        PLAYFIELD_H * 0.65,
+        this.worldH / 2,
+        this.worldH * 0.65,
       );
-      grad.addColorStop(0, 'rgba(255, 42, 42, 0)');
-      grad.addColorStop(1, `rgba(255, 38, 48, ${this.hullFlash * 0.45})`);
+      grad.addColorStop(0, 'rgba(210, 32, 32, 0)');
+      grad.addColorStop(1, `rgba(215, 36, 42, ${this.hullFlash * 0.42})`);
       ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, PLAYFIELD_W, PLAYFIELD_H);
-    }
-    if (this.shieldFlash > 0) {
-      ctx.strokeStyle = `rgba(74, 240, 255, ${this.shieldFlash * 0.65})`;
-      ctx.lineWidth = 6;
-      ctx.strokeRect(3, 3, PLAYFIELD_W - 6, PLAYFIELD_H - 6);
+      ctx.fillRect(0, 0, PLAYFIELD_W, this.worldH);
     }
 
     ctx.restore();
   }
 
-  private renderRadarSector(ctx: CanvasRenderingContext2D): void {
+  /**
+   * Restrained 1px MIL-STD-1787 aviation nose heading scale arc (zero glowing arcade radar cones/circles!)
+   */
+  private renderMilitaryHudArc(ctx: CanvasRenderingContext2D): void {
     ctx.save();
     ctx.translate(this.px, this.py);
 
-    // Forward phased-array radar scan cone
-    const r = 215;
-    const sweepGrad = ctx.createRadialGradient(0, 0, 12, 0, 0, r);
-    sweepGrad.addColorStop(0, 'rgba(56, 232, 255, 0.14)');
-    sweepGrad.addColorStop(1, 'rgba(56, 232, 255, 0.01)');
-    ctx.fillStyle = sweepGrad;
+    // Subtle 1px forward bearing scale arc ahead of nose
+    const arcR = 54;
+    ctx.strokeStyle = 'rgba(82, 230, 150, 0.22)';
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.arc(0, 0, r, -Math.PI * 0.78, -Math.PI * 0.22);
-    ctx.closePath();
-    ctx.fill();
-
-    // Dynamic sweep beam line inside sector
-    const beamAngle = -Math.PI * 0.5 + Math.sin(this.radarSweepAngle) * (Math.PI * 0.27);
-    ctx.strokeStyle = 'rgba(72, 240, 255, 0.34)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(Math.cos(beamAngle) * r, Math.sin(beamAngle) * r);
+    ctx.arc(0, 0, arcR, -Math.PI * 0.68, -Math.PI * 0.32);
     ctx.stroke();
 
-    // CIWS range ring if installed
-    if (this.build.ciwsLevel > 0) {
-      const ciwsR = 115 + this.build.ciwsLevel * 28;
-      ctx.strokeStyle = 'rgba(88, 243, 255, 0.16)';
-      ctx.setLineDash([4, 6]);
+    // 5 crisp 1px degree tick marks along arc
+    for (let i = -2; i <= 2; i++) {
+      const a = -Math.PI / 2 + i * 0.14;
+      const tickLen = i === 0 ? 5 : 3;
       ctx.beginPath();
-      ctx.arc(0, 0, ciwsR, 0, Math.PI * 2);
+      ctx.moveTo(Math.cos(a) * arcR, Math.sin(a) * arcR);
+      ctx.lineTo(Math.cos(a) * (arcR + tickLen), Math.sin(a) * (arcR + tickLen));
       ctx.stroke();
-      ctx.setLineDash([]);
+    }
+
+    // Subtle sweeping 1px radar azimuth caret
+    const sweepA = -Math.PI / 2 + Math.sin(this.radarSweepPhase) * 0.28;
+    ctx.strokeStyle = 'rgba(82, 230, 150, 0.42)';
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(sweepA) * (arcR - 2), Math.sin(sweepA) * (arcR - 2));
+    ctx.lineTo(Math.cos(sweepA) * (arcR + 6), Math.sin(sweepA) * (arcR + 6));
+    ctx.stroke();
+
+    // Momentary shield impact deflection shimmer ONLY when shield actively absorbs a hit
+    if (this.shieldFlash > 0.05) {
+      ctx.strokeStyle = `rgba(196, 236, 255, ${this.shieldFlash * 0.55})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 34, -Math.PI * 0.85, -Math.PI * 0.15);
+      ctx.stroke();
     }
 
     ctx.restore();
@@ -2533,8 +2677,8 @@ export class SkyfangGameEngine {
       for (let i = 1; i < trail.length; i++) {
         const prev = trail[i - 1];
         const cur = trail[i];
-        ctx.strokeStyle = `rgba(235, 248, 255, ${Math.max(0, cur.alpha * 0.58)})`;
-        ctx.lineWidth = 1.6 + (i / trail.length) * 1.4;
+        ctx.strokeStyle = `rgba(232, 240, 248, ${Math.max(0, cur.alpha * 0.55)})`;
+        ctx.lineWidth = 1.1 + (i / trail.length) * 0.8;
         ctx.beginPath();
         ctx.moveTo(prev.x, prev.y);
         ctx.lineTo(cur.x, cur.y);
@@ -2545,30 +2689,6 @@ export class SkyfangGameEngine {
 
   private renderPlayer(ctx: CanvasRenderingContext2D): void {
     const rollProgress = this.rollTimer > 0 ? 1 - this.rollTimer / this.rollDuration : 0;
-
-    // Overdrive aura
-    if (this.overdriveTimer > 0) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(92, 244, 255, 0.7)';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(this.px, this.py, 36 + Math.sin(this.durationSec * 16) * 4, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Deflector shield shimmer ring
-    if (this.shield > 0) {
-      const shieldAlpha = 0.18 + this.shieldFlash * 0.55;
-      ctx.save();
-      ctx.strokeStyle = `rgba(74, 232, 255, ${shieldAlpha})`;
-      ctx.lineWidth = this.shieldFlash > 0 ? 3 : 1.4;
-      ctx.beginPath();
-      ctx.arc(this.px, this.py, 30, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
     const blinkSkip = this.hitInvuln > 0 && Math.floor(this.hitInvuln * 24) % 2 === 0;
     if (!blinkSkip) {
       assetManager.drawJet(
@@ -2576,26 +2696,34 @@ export class SkyfangGameEngine {
         this.jetId,
         this.px,
         this.py,
-        66,
+        68,
         this.bankAngle,
         rollProgress,
-        this.overdriveTimer > 0 ? 1.4 : 0.85,
+        this.overdriveTimer > 0 ? 1.35 : 0.85,
       );
     }
 
-    // Tiny crisp precision hitbox core indicator
+    // Gunport muzzle flashes
     ctx.save();
-    ctx.fillStyle = this.rollTimer > 0 ? '#ffbd4a' : '#70f8ff';
-    ctx.beginPath();
-    ctx.arc(this.px, this.py, 3.2, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const mf of this.muzzleFlashes) {
+      const a = mf.life / 0.045;
+      const g = ctx.createRadialGradient(mf.x, mf.y, 0.5, mf.x, mf.y, mf.size);
+      g.addColorStop(0, `rgba(255, 252, 232, ${a})`);
+      g.addColorStop(0.5, `rgba(255, 190, 88, ${a * 0.7})`);
+      g.addColorStop(1, 'rgba(255, 120, 30, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(mf.x, mf.y, mf.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
   private renderWingmen(ctx: CanvasRenderingContext2D): void {
     const positions = this.getWingmanPositions();
     for (const wp of positions) {
-      assetManager.drawJet(ctx, 'b21', wp.x, wp.y, 30, this.bankAngle * 0.6, 0, 0.6);
+      assetManager.drawJet(ctx, 'b21', wp.x, wp.y, 32, this.bankAngle * 0.6, 0, 0.6);
     }
   }
 
@@ -2605,8 +2733,8 @@ export class SkyfangGameEngine {
         for (const part of en.parts) {
           if (part.destroyed) continue;
           const pos = this.getBossPartPos(en, part);
-          assetManager.drawEnemy(ctx, 'ace_fox', pos.x, pos.y, 92, 102, 0, part.flash);
-          this.renderMiniHealthBar(ctx, pos.x, pos.y - 54, 72, part.hp / part.maxHp, '#ff594d', part.name);
+          assetManager.drawEnemy(ctx, 'ace_fox', pos.x, pos.y, 96, 108, 0, part.flash);
+          this.renderMiniHealthBar(ctx, pos.x, pos.y - 56, 72, part.hp / part.maxHp, '#ff5238', part.name);
         }
         continue;
       }
@@ -2614,40 +2742,47 @@ export class SkyfangGameEngine {
       assetManager.drawEnemy(ctx, en.spriteKey, en.x, en.y, en.width, en.height, 0, en.flash);
 
       if (en.kind === 'boss' && en.parts) {
-        // Draw destructible hardpoint markers & individual health bars
         for (const part of en.parts) {
           const pos = this.getBossPartPos(en, part);
           if (part.destroyed) {
-            ctx.fillStyle = 'rgba(18, 22, 28, 0.8)';
+            // Scorched crater mark on destroyed turret hardpoint
+            ctx.fillStyle = 'rgba(18, 20, 24, 0.82)';
             ctx.beginPath();
-            ctx.arc(pos.x, pos.y, 14, 0, Math.PI * 2);
+            ctx.arc(pos.x, pos.y, 12, 0, Math.PI * 2);
             ctx.fill();
-            ctx.strokeStyle = 'rgba(255, 110, 60, 0.6)';
-            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = 'rgba(190, 88, 42, 0.55)';
+            ctx.lineWidth = 1;
             ctx.beginPath();
-            ctx.moveTo(pos.x - 8, pos.y - 8);
-            ctx.lineTo(pos.x + 8, pos.y + 8);
-            ctx.moveTo(pos.x + 8, pos.y - 8);
-            ctx.lineTo(pos.x - 8, pos.y + 8);
+            ctx.moveTo(pos.x - 6, pos.y - 6);
+            ctx.lineTo(pos.x + 6, pos.y + 6);
+            ctx.moveTo(pos.x + 6, pos.y - 6);
+            ctx.lineTo(pos.x - 6, pos.y + 6);
             ctx.stroke();
           } else {
-            ctx.strokeStyle = part.isCore ? 'rgba(255, 92, 92, 0.78)' : 'rgba(255, 184, 76, 0.72)';
-            ctx.lineWidth = 1.6;
+            // Restrained 1px military hardpoint bracket (no glowing circle)
+            const r = 16;
+            const c = 5;
+            ctx.strokeStyle = part.isCore ? 'rgba(255, 82, 56, 0.72)' : 'rgba(255, 184, 76, 0.65)';
+            ctx.lineWidth = 1;
             ctx.beginPath();
-            ctx.arc(pos.x, pos.y, part.radius * 0.62, 0, Math.PI * 2);
+            ctx.moveTo(pos.x - r, pos.y - r + c); ctx.lineTo(pos.x - r, pos.y - r); ctx.lineTo(pos.x - r + c, pos.y - r);
+            ctx.moveTo(pos.x + r - c, pos.y - r); ctx.lineTo(pos.x + r, pos.y - r); ctx.lineTo(pos.x + r, pos.y - r + c);
+            ctx.moveTo(pos.x - r, pos.y + r - c); ctx.lineTo(pos.x - r, pos.y + r); ctx.lineTo(pos.x - r + c, pos.y + r);
+            ctx.moveTo(pos.x + r - c, pos.y + r); ctx.lineTo(pos.x + r, pos.y + r); ctx.lineTo(pos.x + r, pos.y + r - c);
             ctx.stroke();
+
             this.renderMiniHealthBar(
               ctx,
               pos.x,
               pos.y + part.radius * 0.78,
               54,
               part.hp / part.maxHp,
-              part.isCore ? '#ff4a5e' : '#ffb14a',
+              part.isCore ? '#ff5238' : '#e8a445',
             );
           }
         }
       } else if (en.hp < en.maxHp) {
-        this.renderMiniHealthBar(ctx, en.x, en.y - en.height * 0.52, 38, en.hp / en.maxHp, '#ff734a');
+        this.renderMiniHealthBar(ctx, en.x, en.y - en.height * 0.54, 38, en.hp / en.maxHp, '#e87838');
       }
     }
   }
@@ -2662,109 +2797,177 @@ export class SkyfangGameEngine {
     label?: string,
   ): void {
     ctx.save();
-    ctx.fillStyle = 'rgba(6, 14, 22, 0.8)';
-    ctx.fillRect(x - w / 2, y, w, 5);
+    ctx.fillStyle = 'rgba(8, 12, 16, 0.82)';
+    ctx.fillRect(x - w / 2, y, w, 4);
     ctx.fillStyle = color;
-    ctx.fillRect(x - w / 2, y, w * Math.max(0, Math.min(1, ratio)), 5);
+    ctx.fillRect(x - w / 2, y, w * Math.max(0, Math.min(1, ratio)), 4);
     if (label) {
-      ctx.fillStyle = '#ffe5bf';
-      ctx.font = 'bold 10px "Segoe UI", sans-serif';
+      ctx.fillStyle = '#f2dec0';
+      ctx.font = 'bold 10px "Segoe UI", monospace';
       ctx.textAlign = 'center';
       ctx.fillText(label, x, y - 4);
     }
     ctx.restore();
   }
 
+  /**
+   * Authentic 30mm rotary cannon tungsten-gold tracer rounds (white-hot ballistic tip + warm amber tail).
+   */
   private renderPlayerBullets(ctx: CanvasRenderingContext2D): void {
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
     for (const b of this.playerBullets) {
-      const color = b.crit ? '#ffd85e' : b.pierceLeft > 0 ? '#69f7ff' : b.isWingman ? '#c299ff' : '#94f2ff';
-      ctx.strokeStyle = color;
-      ctx.lineWidth = b.crit ? 3.4 : b.pierceLeft > 0 ? 3 : 2.3;
+      const tailLen = b.pierceLeft > 0 ? 0.036 : 0.028;
+      const x0 = b.x;
+      const y0 = b.y;
+      const x1 = b.x - b.vx * tailLen;
+      const y1 = b.y - b.vy * tailLen;
+
+      const grad = ctx.createLinearGradient(x0, y0, x1, y1);
+      if (b.crit) {
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.28, '#ffe28a');
+        grad.addColorStop(0.75, 'rgba(255, 138, 36, 0.65)');
+        grad.addColorStop(1, 'rgba(255, 110, 20, 0)');
+      } else if (b.pierceLeft > 0) {
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.32, '#fff0c8');
+        grad.addColorStop(0.75, 'rgba(235, 178, 92, 0.55)');
+        grad.addColorStop(1, 'rgba(200, 130, 48, 0)');
+      } else {
+        grad.addColorStop(0, '#fffce8');
+        grad.addColorStop(0.3, '#ffcb6b');
+        grad.addColorStop(0.75, 'rgba(232, 128, 38, 0.55)');
+        grad.addColorStop(1, 'rgba(200, 92, 22, 0)');
+      }
+
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = b.crit ? 2.8 : b.isWingman ? 1.8 : 2.2;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(b.x, b.y);
-      ctx.lineTo(b.x - b.vx * 0.022, b.y - b.vy * 0.022);
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
       ctx.stroke();
+
+      // White-hot tracer projectile tip
+      ctx.fillStyle = '#fffdf5';
+      ctx.beginPath();
+      ctx.arc(x0, y0, b.crit ? 1.7 : 1.3, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   }
 
+  /**
+   * Realistic slender dark-slate air-to-air missiles (smoke puffs rendered by particle system).
+   */
   private renderMissiles(ctx: CanvasRenderingContext2D): void {
     for (const m of this.missiles) {
-      // Curling dense white smoke trail
-      if (m.trail.length > 1) {
-        for (let i = 1; i < m.trail.length; i++) {
-          const p0 = m.trail[i - 1];
-          const p1 = m.trail[i];
-          ctx.strokeStyle = `rgba(242, 248, 255, ${Math.max(0, p1.alpha * 0.78)})`;
-          ctx.lineWidth = 2.2 + (1 - i / m.trail.length) * 3.8;
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(p0.x, p0.y);
-          ctx.lineTo(p1.x, p1.y);
-          ctx.stroke();
-        }
-      }
-
-      // Missile body & booster spark
       const ang = Math.atan2(m.vy, m.vx);
       ctx.save();
       ctx.translate(m.x, m.y);
       ctx.rotate(ang);
-      ctx.fillStyle = '#eef8ff';
-      ctx.fillRect(-7, -2, 14, 4);
-      ctx.fillStyle = '#ff8c38';
+
+      // Slender military grey missile fuselage + tiny tail fins
+      ctx.fillStyle = '#cfd6de';
+      ctx.fillRect(-7, -1.6, 13, 3.2);
+      ctx.fillStyle = '#47505c';
+      ctx.fillRect(-7.5, -3.2, 3.2, 6.4);
+      ctx.fillStyle = '#d94832';
+      ctx.fillRect(4.5, -1.3, 2.5, 2.6);
+
+      // Hot rocket motor plume
+      ctx.fillStyle = '#fff3c4';
       ctx.beginPath();
-      ctx.arc(-8, 0, 3.6, 0, Math.PI * 2);
+      ctx.arc(-8.5, 0, 2.4, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
   }
 
+  /**
+   * Blinding platinum-white magnesium thermal countermeasure flares.
+   */
   private renderFlares(ctx: CanvasRenderingContext2D): void {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const f of this.flares) {
       const a = Math.max(0, f.life / f.maxLife);
-      const grad = ctx.createRadialGradient(f.x, f.y, 1, f.x, f.y, 15);
-      grad.addColorStop(0, `rgba(255, 252, 224, ${a})`);
-      grad.addColorStop(0.45, `rgba(255, 146, 46, ${a * 0.9})`);
-      grad.addColorStop(1, 'rgba(255, 68, 22, 0)');
+      const grad = ctx.createRadialGradient(f.x, f.y, 0.5, f.x, f.y, 13);
+      grad.addColorStop(0, `rgba(255, 255, 250, ${a})`);
+      grad.addColorStop(0.32, `rgba(255, 224, 152, ${a * 0.92})`);
+      grad.addColorStop(0.68, `rgba(255, 142, 46, ${a * 0.45})`);
+      grad.addColorStop(1, 'rgba(255, 90, 20, 0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(f.x, f.y, 15, 0, Math.PI * 2);
+      ctx.arc(f.x, f.y, 13, 0, Math.PI * 2);
       ctx.fill();
+
+      // Tiny crisp magnesium glare cross
+      ctx.strokeStyle = `rgba(255, 252, 235, ${a * 0.8})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(f.x - 5.5, f.y);
+      ctx.lineTo(f.x + 5.5, f.y);
+      ctx.moveTo(f.x, f.y - 5.5);
+      ctx.lineTo(f.x, f.y + 5.5);
+      ctx.stroke();
     }
     ctx.restore();
   }
 
+  /**
+   * High-contrast military AA tracer rounds & gunmetal homing missiles (zero cartoon neon dots).
+   */
   private renderEnemyBullets(ctx: CanvasRenderingContext2D): void {
     for (const eb of this.enemyBullets) {
+      const ang = Math.atan2(eb.vy, eb.vx);
       ctx.save();
+      ctx.translate(eb.x, eb.y);
+      ctx.rotate(ang);
+
       if (eb.homing) {
-        const ang = Math.atan2(eb.vy, eb.vx);
-        ctx.translate(eb.x, eb.y);
-        ctx.rotate(ang);
-        ctx.fillStyle = '#ff384e';
-        ctx.strokeStyle = '#ffd599';
-        ctx.lineWidth = 1.2;
+        // Dark gunmetal enemy homing missile + red band + rocket ignition flame
+        ctx.fillStyle = '#38404a';
+        ctx.strokeStyle = '#9aa6b2';
+        ctx.lineWidth = 0.8;
+        ctx.fillRect(-8, -2.2, 15, 4.4);
+        ctx.strokeRect(-8, -2.2, 15, 4.4);
+        ctx.fillStyle = '#e04230';
         ctx.beginPath();
-        ctx.moveTo(9, 0);
-        ctx.lineTo(-7, -4.5);
-        ctx.lineTo(-4, 0);
-        ctx.lineTo(-7, 4.5);
+        ctx.moveTo(10, 0);
+        ctx.lineTo(6.5, -2.2);
+        ctx.lineTo(6.5, 2.2);
         ctx.closePath();
         ctx.fill();
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = eb.color;
+        ctx.fillStyle = '#ffb84d';
         ctx.beginPath();
-        ctx.arc(eb.x, eb.y, eb.radius, 0, Math.PI * 2);
+        ctx.arc(-9, 0, 2.6, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#fff5e0';
+      } else {
+        // Tapered directional AA tracer round with dark high-contrast outline + warm orange-white core
+        const len = 11;
+        ctx.strokeStyle = 'rgba(20, 10, 6, 0.72)';
+        ctx.lineWidth = 6.2;
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.arc(eb.x, eb.y, eb.radius * 0.48, 0, Math.PI * 2);
+        ctx.moveTo(-len * 0.75, 0);
+        ctx.lineTo(len * 0.35, 0);
+        ctx.stroke();
+
+        const g = ctx.createLinearGradient(len * 0.45, 0, -len, 0);
+        g.addColorStop(0, '#fffdf0');
+        g.addColorStop(0.35, '#ff8e36');
+        g.addColorStop(1, 'rgba(220, 62, 24, 0.25)');
+        ctx.strokeStyle = g;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(-len * 0.8, 0);
+        ctx.lineTo(len * 0.4, 0);
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(len * 0.22, 0, 2.4, 1.4, 0, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
@@ -2774,10 +2977,10 @@ export class SkyfangGameEngine {
   private renderWarningsAndLasers(ctx: CanvasRenderingContext2D): void {
     for (const w of this.warnings) {
       const ratio = 1 - w.timer / w.duration;
-      const pulse = 0.55 + Math.sin(ratio * 28) * 0.4;
+      const pulse = 0.55 + Math.sin(ratio * 28) * 0.35;
       ctx.save();
-      ctx.strokeStyle = ratio > 0.72 ? `rgba(255, 58, 66, ${pulse})` : `rgba(255, 168, 56, ${pulse * 0.85})`;
-      ctx.lineWidth = 2 + ratio * 2;
+      ctx.strokeStyle = ratio > 0.72 ? `rgba(255, 72, 52, ${pulse})` : `rgba(255, 174, 62, ${pulse * 0.82})`;
+      ctx.lineWidth = 1.4 + ratio * 1.4;
       ctx.setLineDash([10, 7]);
       ctx.beginPath();
       ctx.moveTo(w.x1, w.y1);
@@ -2785,8 +2988,7 @@ export class SkyfangGameEngine {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Thin outer corridor guide
-      ctx.strokeStyle = 'rgba(255, 72, 72, 0.22)';
+      ctx.strokeStyle = 'rgba(255, 82, 56, 0.16)';
       ctx.lineWidth = w.width;
       ctx.beginPath();
       ctx.moveTo(w.x1, w.y1);
@@ -2800,16 +3002,16 @@ export class SkyfangGameEngine {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.strokeStyle = l.color;
-      ctx.globalAlpha = a * 0.85;
-      ctx.lineWidth = l.width * (0.7 + a * 0.5);
+      ctx.globalAlpha = a * 0.8;
+      ctx.lineWidth = l.width * (0.65 + a * 0.45);
       ctx.beginPath();
       ctx.moveTo(l.x1, l.y1);
       ctx.lineTo(l.x2, l.y2);
       ctx.stroke();
 
-      ctx.strokeStyle = '#fff8ee';
+      ctx.strokeStyle = '#fff9ee';
       ctx.globalAlpha = a;
-      ctx.lineWidth = l.width * 0.34;
+      ctx.lineWidth = l.width * 0.3;
       ctx.beginPath();
       ctx.moveTo(l.x1, l.y1);
       ctx.lineTo(l.x2, l.y2);
@@ -2818,22 +3020,29 @@ export class SkyfangGameEngine {
     }
   }
 
-  private renderCiwsBeams(ctx: CanvasRenderingContext2D): void {
+  private renderCiwsBursts(ctx: CanvasRenderingContext2D): void {
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    for (const b of this.ciwsBeams) {
-      ctx.strokeStyle = '#62f5ff';
-      ctx.lineWidth = 2.6;
+    for (const b of this.ciwsBursts) {
+      const grad = ctx.createLinearGradient(b.x1, b.y1, b.x2, b.y2);
+      grad.addColorStop(0, 'rgba(255, 224, 150, 0.2)');
+      grad.addColorStop(1, 'rgba(255, 248, 220, 0.92)');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([8, 4]);
       ctx.beginPath();
       ctx.moveTo(b.x1, b.y1);
       ctx.lineTo(b.x2, b.y2);
       ctx.stroke();
+      ctx.setLineDash([]);
     }
     ctx.restore();
   }
 
+  /**
+   * Razor-sharp 1px MIL-STD Fighter HMD Lock Reticles (zero neon glow blocks).
+   * Acquiring: HUD green (#52e696) open corner brackets -> Locked: crisp tactical amber-red (#ff5238) diamond/brackets + LK-01.
+   */
   private renderRadarLocks(ctx: CanvasRenderingContext2D): void {
-    // Group locks by target so multi-locked Boss parts show clean badge counts
     const seen = new Map<string, { x: number; y: number; orders: number[]; locked: boolean }>();
 
     for (const l of this.locks) {
@@ -2859,21 +3068,23 @@ export class SkyfangGameEngine {
     }
 
     ctx.save();
-    ctx.font = 'bold 10px "Segoe UI", monospace';
+    ctx.font = '700 9.5px Consolas, "JetBrains Mono", monospace';
+    ctx.lineWidth = 1.2;
+
     for (const item of seen.values()) {
-      const color = item.locked ? '#ff4655' : '#45ff9e';
-      const box = item.locked ? 22 : 28;
-      const c = 7;
+      const x = Math.round(item.x) + 0.5;
+      const y = Math.round(item.y) + 0.5;
+      const color = item.locked ? '#ff5238' : '#52e696';
+      const box = item.locked ? 19 : 25;
+      const c = 6;
 
       ctx.strokeStyle = color;
-      ctx.lineWidth = 1.8;
 
-      // 4 tactical corner brackets
-      const x0 = item.x - box;
-      const y0 = item.y - box;
-      const x1 = item.x + box;
-      const y1 = item.y + box;
-
+      // Crisp 1px corner brackets
+      const x0 = x - box;
+      const y0 = y - box;
+      const x1 = x + box;
+      const y1 = y + box;
       ctx.beginPath();
       ctx.moveTo(x0, y0 + c); ctx.lineTo(x0, y0); ctx.lineTo(x0 + c, y0);
       ctx.moveTo(x1 - c, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + c);
@@ -2881,45 +3092,95 @@ export class SkyfangGameEngine {
       ctx.moveTo(x1 - c, y1); ctx.lineTo(x1, y1); ctx.lineTo(x1, y1 - c);
       ctx.stroke();
 
-      const tag =
-        item.orders.length > 1
-          ? `[LOCK ${item.orders[0]}×${item.orders.length}]`
-          : `[LOCK ${item.orders[0]}]`;
+      // Inner diamond sight when weapon lock achieved
+      if (item.locked) {
+        const d = 7;
+        ctx.beginPath();
+        ctx.moveTo(x, y - d);
+        ctx.lineTo(x + d, y);
+        ctx.lineTo(x, y + d);
+        ctx.lineTo(x - d, y);
+        ctx.closePath();
+        ctx.stroke();
+      }
+
+      const num = String(item.orders[0]).padStart(2, '0');
+      const tag = item.orders.length > 1 ? `LK-${num} ×${item.orders.length}` : `LK-${num}`;
       ctx.fillStyle = color;
       ctx.textAlign = 'center';
-      ctx.fillText(tag, item.x, y0 - 5);
+      ctx.fillText(tag, x, y0 - 4);
     }
     ctx.restore();
   }
 
-  private renderParticlesAndTexts(ctx: CanvasRenderingContext2D): void {
+  private renderSmokeAndExplosions(ctx: CanvasRenderingContext2D, pass: 'under' | 'over'): void {
     for (const p of this.particles) {
+      const isUnder = p.kind === 'smoke' || p.kind === 'missile_smoke';
+      if ((pass === 'under') !== isUnder) continue;
+
+      const t = 1 - Math.max(0, p.life / p.maxLife);
       const a = Math.max(0, p.life / p.maxLife);
+      const radius = p.size + (p.endSize - p.size) * t;
+
       ctx.save();
-      if (p.kind === 'ring' || p.kind === 'emp') {
-        const radius = p.size * (1 - a * 0.65);
+      if (p.kind === 'smoke' || p.kind === 'missile_smoke') {
+        const g = ctx.createRadialGradient(p.x, p.y, radius * 0.1, p.x, p.y, radius);
+        g.addColorStop(0, p.color);
+        g.addColorStop(1, 'rgba(30, 34, 40, 0)');
+        ctx.globalAlpha = a * 0.9;
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'fireball') {
+        const g = ctx.createRadialGradient(p.x, p.y, radius * 0.05, p.x, p.y, radius);
+        g.addColorStop(0, '#fff5cc');
+        g.addColorStop(0.38, p.color);
+        g.addColorStop(0.78, 'rgba(130, 28, 12, 0.55)');
+        g.addColorStop(1, 'rgba(60, 12, 6, 0)');
+        ctx.globalAlpha = a;
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'flash') {
+        ctx.globalCompositeOperation = 'lighter';
+        const g = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, radius);
+        g.addColorStop(0, `rgba(255, 255, 245, ${a})`);
+        g.addColorStop(0.45, `rgba(255, 198, 112, ${a * 0.72})`);
+        g.addColorStop(1, 'rgba(255, 120, 40, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'shock') {
         ctx.strokeStyle = p.color;
-        ctx.globalAlpha = a * 0.85;
-        ctx.lineWidth = p.kind === 'emp' ? 4 : 2.5;
+        ctx.globalAlpha = a * 0.7;
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
         ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
         ctx.stroke();
-      } else {
-        ctx.fillStyle = p.color;
+      } else if (p.kind === 'shrapnel' || p.kind === 'graze_arc') {
+        ctx.strokeStyle = p.color;
         ctx.globalAlpha = a;
+        ctx.lineWidth = p.size;
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size * (p.kind === 'smoke' ? 1.3 - a * 0.4 : a), 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x - p.vx * 0.032, p.y - p.vy * 0.032);
+        ctx.stroke();
       }
       ctx.restore();
     }
+  }
 
+  private renderFloatTexts(ctx: CanvasRenderingContext2D): void {
     ctx.save();
     ctx.textAlign = 'center';
     for (const ft of this.floatTexts) {
       ctx.globalAlpha = Math.min(1, ft.life * 1.4);
       ctx.fillStyle = ft.color;
-      ctx.font = `900 ${Math.round(13 * ft.scale)}px "Segoe UI", sans-serif`;
+      ctx.font = `800 ${Math.round(12 * ft.scale)}px "Segoe UI", monospace`;
       ctx.fillText(ft.text, ft.x, ft.y);
     }
     ctx.restore();

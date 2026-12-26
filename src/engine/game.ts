@@ -38,6 +38,18 @@ interface MuzzleFlash {
   length: number;
 }
 
+interface SmokeTrailPoint {
+  x: number;
+  y: number;
+  age: number;
+}
+
+interface LingeringSmokeRibbon {
+  pts: SmokeTrailPoint[];
+  maxAge: number;
+  baseWidth: number;
+}
+
 interface HomingMissile {
   x: number;
   y: number;
@@ -49,7 +61,7 @@ interface HomingMissile {
   targetEnemyId: number;
   targetPartId?: string;
   life: number;
-  smokeAccum: number;
+  trail: SmokeTrailPoint[];
   cluster: number;
 }
 
@@ -65,7 +77,7 @@ interface EnemyBullet {
   luredByFlareId?: number;
   speed?: number;
   life: number;
-  smokeAccum?: number;
+  trail?: SmokeTrailPoint[];
   grazed: boolean;
 }
 
@@ -299,6 +311,7 @@ export class SkyfangGameEngine {
   private lasers: LaserBeam[] = [];
   private ciwsBursts: CiwsBurst[] = [];
   private debris: DebrisPiece[] = [];
+  private lingeringTrails: LingeringSmokeRibbon[] = [];
   private particles: Particle[] = [];
   private locks: LockEntry[] = [];
   private lockScanAccum = 0;
@@ -527,6 +540,7 @@ export class SkyfangGameEngine {
     this.lasers = [];
     this.ciwsBursts = [];
     this.debris = [];
+    this.lingeringTrails = [];
     this.particles = [];
     this.locks = [];
     this.contrailLeft = [];
@@ -558,14 +572,68 @@ export class SkyfangGameEngine {
     this.emitHud(true);
   }
 
+  public getAbortSummary(): { meritEarned: number; score: number; wave: number; kills: number } {
+    return {
+      meritEarned: this.meritRun,
+      score: this.score,
+      wave: this.globalWave,
+      kills: this.kills,
+    };
+  }
+
   public returnToTitle(): void {
     this.mode = 'title';
+    this.jetId = this.saveRef.selectedJet;
+    this.build = this.computeInitialBuild(this.jetId, this.saveRef);
+    this.hull = this.build.maxHull;
+    this.shield = this.build.maxShield;
+    this.timeSinceHit = 10;
+    this.hitInvuln = 0;
+    this.rollTimer = 0;
+    this.flareCooldown = 0;
+    this.salvoCooldown = 0;
+    this.overdriveCharge = 0;
+    this.overdriveTimer = 0;
+    this.shieldFlash = 0;
+    this.hullFlash = 0;
+
+    this.score = 0;
+    this.meritRun = 0;
+    this.combo = 0;
+    this.comboTimer = 0;
+    this.maxCombo = 0;
+    this.grazeCount = 0;
+    this.kills = 0;
+    this.durationSec = 0;
+    this.theaterIndex = 0;
+    this.waveInTheater = 1;
+    this.globalWave = 1;
+    this.endlessMode = false;
+    this.waveSpawnQueue = [];
+    this.waveClearedCount = 0;
+    this.waveTotalEnemies = 1;
+    this.waveTransitionDelay = 0;
+
     this.enemies = [];
+    this.playerBullets = [];
+    this.muzzleFlashes = [];
+    this.missiles = [];
     this.enemyBullets = [];
+    this.flares = [];
     this.warnings = [];
     this.lasers = [];
-    this.locks = [];
+    this.ciwsBursts = [];
     this.debris = [];
+    this.lingeringTrails = [];
+    this.particles = [];
+    this.locks = [];
+    this.contrailLeft = [];
+    this.contrailRight = [];
+    this.upgradeCounts.clear();
+    this.equippedUpgrades = [];
+    this.pendingAirdropChoices = [];
+    this.awacsFeed = [];
+    this.pushAwacs('AWACS 天眼', 'info', '已返航基地机库待命，功勋与武装配置已同步。');
     this.emitHud(true);
   }
 
@@ -1398,9 +1466,11 @@ export class SkyfangGameEngine {
       const side = i % 2 === 0 ? -1 : 1;
       const fanAngle = -Math.PI / 2 + side * (0.44 + (i % 4) * 0.17);
       const initSpeed = 230 + (i % 3) * 28;
+      const sx = this.px + side * (16 + (i % 3) * 5);
+      const sy = this.py + 6;
       this.missiles.push({
-        x: this.px + side * (16 + (i % 3) * 5),
-        y: this.py + 6,
+        x: sx,
+        y: sy,
         vx: Math.cos(fanAngle) * initSpeed,
         vy: Math.sin(fanAngle) * initSpeed,
         speed: 605,
@@ -1409,8 +1479,21 @@ export class SkyfangGameEngine {
         targetEnemyId: targets[i].enemyId,
         targetPartId: targets[i].partId,
         life: 3.4,
-        smokeAccum: 0,
+        trail: [{ x: sx, y: sy, age: 0 }],
         cluster: this.build.missileCluster,
+      });
+      // Faint wispy rocket ignition puff at launch rail
+      this.particles.push({
+        x: sx,
+        y: sy + 4,
+        vx: side * 22 + (Math.random() - 0.5) * 14,
+        vy: 42 + Math.random() * 18,
+        size: 3.5,
+        endSize: 12,
+        life: 0.34,
+        maxLife: 0.34,
+        color: 'rgba(222, 228, 236, 0.34)',
+        kind: 'missile_smoke',
       });
     }
   }
@@ -1470,25 +1553,20 @@ export class SkyfangGameEngine {
       m.x += m.vx * dt;
       m.y += m.vy * dt;
 
-      // Dense volumetric curling grey-white smoke puffs along missile trajectory
-      m.smokeAccum += dt;
-      while (m.smokeAccum >= 0.012) {
-        m.smokeAccum -= 0.012;
-        const ang = Math.atan2(m.vy, m.vx);
-        const bx = m.x - Math.cos(ang) * 9;
-        const by = m.y - Math.sin(ang) * 9;
-        this.particles.push({
-          x: bx + (Math.random() - 0.5) * 2.8,
-          y: by + (Math.random() - 0.5) * 2.8,
-          vx: (Math.random() - 0.5) * 18 - Math.cos(ang) * 16,
-          vy: 30 + Math.random() * 20 - Math.sin(ang) * 12,
-          size: 3.4 + Math.random() * 1.4,
-          endSize: 12.5 + Math.random() * 4.5,
-          life: 0.48 + Math.random() * 0.16,
-          maxLife: 0.64,
-          color: 'rgba(224, 230, 238, 0.56)',
-          kind: 'missile_smoke',
-        });
+      // Update continuous tapered smoke ribbon polyline points
+      const ang = Math.atan2(m.vy, m.vx);
+      const maxTrailAge = 0.58;
+      for (const pt of m.trail) {
+        pt.age += dt;
+        pt.y += 32 * dt;
+      }
+      m.trail.push({
+        x: m.x - Math.cos(ang) * 8.5,
+        y: m.y - Math.sin(ang) * 8.5,
+        age: 0,
+      });
+      while (m.trail.length > 0 && (m.trail[0].age > maxTrailAge || m.trail.length > 42)) {
+        m.trail.shift();
       }
 
       let hit = false;
@@ -1511,7 +1589,25 @@ export class SkyfangGameEngine {
       }
 
       if (hit) {
+        if (m.trail.length > 1) {
+          this.lingeringTrails.push({ pts: m.trail, maxAge: maxTrailAge, baseWidth: 6.2 });
+        }
         this.missiles.splice(i, 1);
+      }
+    }
+
+    // Age & fade lingering smoke ribbons after missile impacts
+    for (let i = this.lingeringTrails.length - 1; i >= 0; i--) {
+      const r = this.lingeringTrails[i];
+      for (const pt of r.pts) {
+        pt.age += dt;
+        pt.y += 32 * dt;
+      }
+      while (r.pts.length > 0 && r.pts[0].age > r.maxAge) {
+        r.pts.shift();
+      }
+      if (r.pts.length < 2) {
+        this.lingeringTrails.splice(i, 1);
       }
     }
   }
@@ -1861,8 +1957,21 @@ export class SkyfangGameEngine {
       kind: 'missile',
       speed,
       life: 4.8,
-      smokeAccum: 0,
+      trail: [{ x, y, age: 0 }],
       grazed: false,
+    });
+    // Subtle launch ignition wisp
+    this.particles.push({
+      x,
+      y,
+      vx: (Math.random() - 0.5) * 16,
+      vy: 24,
+      size: 3,
+      endSize: 10,
+      life: 0.3,
+      maxLife: 0.3,
+      color: 'rgba(205, 212, 220, 0.32)',
+      kind: 'missile_smoke',
     });
   }
 
@@ -2067,22 +2176,20 @@ export class SkyfangGameEngine {
         eb.vx = Math.cos(nextA) * eb.speed;
         eb.vy = Math.sin(nextA) * eb.speed;
 
-        // Continuous curling grey-white smoke column behind enemy missiles
-        eb.smokeAccum = (eb.smokeAccum ?? 0) + dt;
-        while (eb.smokeAccum >= 0.018) {
-          eb.smokeAccum -= 0.018;
-          this.particles.push({
-            x: eb.x - Math.cos(nextA) * 9,
-            y: eb.y - Math.sin(nextA) * 9,
-            vx: (Math.random() - 0.5) * 16,
-            vy: 16,
-            size: 3.2,
-            endSize: 10.5,
-            life: 0.42,
-            maxLife: 0.42,
-            color: 'rgba(202, 208, 216, 0.5)',
-            kind: 'missile_smoke',
-          });
+        // Continuous tapered smoke ribbon behind enemy homing missiles
+        if (!eb.trail) eb.trail = [];
+        const enemyTrailMaxAge = 0.48;
+        for (const pt of eb.trail) {
+          pt.age += dt;
+          pt.y += 26 * dt;
+        }
+        eb.trail.push({
+          x: eb.x - Math.cos(nextA) * 8.5,
+          y: eb.y - Math.sin(nextA) * 8.5,
+          age: 0,
+        });
+        while (eb.trail.length > 0 && (eb.trail[0].age > enemyTrailMaxAge || eb.trail.length > 34)) {
+          eb.trail.shift();
         }
       }
 
@@ -2934,11 +3041,60 @@ export class SkyfangGameEngine {
   }
 
   /**
-   * Detailed AIM-120 / PL-15 air-to-air homing missile silhouette:
-   * pointed radome nose cone, matte silver-grey fuselage, mid-body strakes, tail fins, hot rocket motor.
+   * Renders a smooth, continuous, tapered translucent smoke ribbon polyline (zero dotted puff gaps!).
+   */
+  private renderSmokeRibbon(
+    ctx: CanvasRenderingContext2D,
+    pts: SmokeTrailPoint[],
+    maxAge: number,
+    baseWidth: number,
+    tint: 'player' | 'enemy',
+  ): void {
+    if (pts.length < 2) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const outerRgb = tint === 'player' ? '220, 228, 236' : '198, 204, 212';
+    const coreRgb = tint === 'player' ? '244, 248, 252' : '226, 230, 236';
+
+    for (let i = 1; i < pts.length; i++) {
+      const p0 = pts[i - 1];
+      const p1 = pts[i];
+      const lifeRatio = Math.max(0, 1 - p1.age / maxAge); // 1 at nozzle -> 0 at dissipated end
+      if (lifeRatio <= 0.02) continue;
+      const expand = 1 - lifeRatio; // expands gently as smoke drifts behind missile
+
+      // Outer diffuse plume ribbon
+      ctx.strokeStyle = `rgba(${outerRgb}, ${(lifeRatio * lifeRatio * 0.34).toFixed(3)})`;
+      ctx.lineWidth = baseWidth * (0.45 + expand * 1.45);
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+
+      // Inner denser core smoke ribbon
+      ctx.strokeStyle = `rgba(${coreRgb}, ${(lifeRatio * lifeRatio * 0.48).toFixed(3)})`;
+      ctx.lineWidth = baseWidth * (0.28 + expand * 0.62);
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Detailed AIM-120 / PL-15 air-to-air homing missile silhouette + continuous tapered smoke ribbons.
    */
   private renderMissiles(ctx: CanvasRenderingContext2D): void {
+    // Draw lingering fading ribbons first
+    for (const r of this.lingeringTrails) {
+      this.renderSmokeRibbon(ctx, r.pts, r.maxAge, r.baseWidth, 'player');
+    }
+
     for (const m of this.missiles) {
+      this.renderSmokeRibbon(ctx, m.trail, 0.58, 6.2, 'player');
+
       const ang = Math.atan2(m.vy, m.vx);
       ctx.save();
       ctx.translate(m.x, m.y);
@@ -3041,6 +3197,9 @@ export class SkyfangGameEngine {
    */
   private renderEnemyBullets(ctx: CanvasRenderingContext2D): void {
     for (const eb of this.enemyBullets) {
+      if (eb.kind === 'missile' && eb.trail && eb.trail.length > 1) {
+        this.renderSmokeRibbon(ctx, eb.trail, 0.48, 4.8, 'enemy');
+      }
       const ang = Math.atan2(eb.vy, eb.vx);
       ctx.save();
       ctx.translate(eb.x, eb.y);
@@ -3228,19 +3387,29 @@ export class SkyfangGameEngine {
   }
 
   private renderRadarLocks(ctx: CanvasRenderingContext2D): void {
-    const seen = new Map<string, { x: number; y: number; orders: number[]; locked: boolean }>();
+    const seen = new Map<
+      string,
+      { x: number; y: number; orders: number[]; locked: boolean; topBarY?: number }
+    >();
 
     for (const l of this.locks) {
       const en = this.enemies.find((e) => e.id === l.enemyId);
       if (!en) continue;
       let tx = en.x;
       let ty = en.y;
+      let topBarY: number | undefined;
       if (l.partId && en.parts) {
         const p = en.parts.find((pp) => pp.id === l.partId && !pp.destroyed);
         if (!p) continue;
         const pos = this.getBossPartPos(en, p);
         tx = pos.x;
         ty = pos.y;
+        if (en.dualAce) {
+          // Dual-ace boss draws HP bar + name label above at pos.y - 56
+          topBarY = pos.y - 68;
+        }
+      } else if (en.hp < en.maxHp) {
+        topBarY = en.y - en.height * 0.54;
       }
       const key = `${l.enemyId}:${l.partId ?? ''}`;
       const existing = seen.get(key);
@@ -3248,7 +3417,7 @@ export class SkyfangGameEngine {
         existing.orders.push(l.order);
         existing.locked = existing.locked && l.progress >= 1;
       } else {
-        seen.set(key, { x: tx, y: ty, orders: [l.order], locked: l.progress >= 1 });
+        seen.set(key, { x: tx, y: ty, orders: [l.order], locked: l.progress >= 1, topBarY });
       }
     }
 
@@ -3291,7 +3460,13 @@ export class SkyfangGameEngine {
       const tag = item.orders.length > 1 ? `LK-${num} ×${item.orders.length}` : `LK-${num}`;
       ctx.fillStyle = color;
       ctx.textAlign = 'center';
-      ctx.fillText(tag, x, y0 - 4);
+
+      // Keep lock tag strictly separated ABOVE enemy HP bar (12px clearance), flipping cleanly below bracket only if near top viewport edge
+      let labelY = item.topBarY !== undefined ? Math.min(y0 - 6, item.topBarY - 12) : y0 - 6;
+      if (labelY < 14) {
+        labelY = y1 + 12;
+      }
+      ctx.fillText(tag, x, labelY);
     }
     ctx.restore();
   }

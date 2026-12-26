@@ -1,5 +1,7 @@
 # 苍穹截击 · Skyfang Ace (`v0.1.0`)
 
+**在线试玩**：https://romantic-white.github.io/skyfang-ace/
+
 现代硬核军事写实空战肉鸽（Vite + TypeScript + Canvas 2D），融合《皇牌空战》式多目标雷达锁定齐射、360° 桶滚热焰弹诱偏、近距擦弹超载与波次战术空投构筑。
 
 ## 核心玩法亮点

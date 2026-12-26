@@ -143,6 +143,21 @@ export function recordFlightLog(save: SaveDataV1, entry: FlightLogEntry): SaveDa
   return next;
 }
 
+export function commitAbortedSortie(
+  save: SaveDataV1,
+  summary: { meritEarned: number; score: number; wave: number; kills: number },
+): SaveDataV1 {
+  const next: SaveDataV1 = {
+    ...save,
+    merit: save.merit + Math.max(0, Math.floor(summary.meritEarned)),
+    bestScore: Math.max(save.bestScore, Math.floor(summary.score)),
+    bestWave: Math.max(save.bestWave, Math.floor(summary.wave)),
+    totalKills: save.totalKills + Math.max(0, Math.floor(summary.kills)),
+  };
+  persistSave(next);
+  return next;
+}
+
 export function encodeSaveCode(save: SaveDataV1): string {
   const payload = toBase64Utf8(JSON.stringify(save));
   const checksum = fnv1a32(`${SAVE_SALT}:${payload}`);

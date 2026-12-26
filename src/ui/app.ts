@@ -13,6 +13,7 @@ import { audio } from '../engine/audio';
 import { SkyfangGameEngine } from '../engine/game';
 import { exportCombatPosterPng } from '../engine/poster';
 import {
+  commitAbortedSortie,
   createDefaultSave,
   encodeSaveCode,
   exportSaveJson,
@@ -36,6 +37,7 @@ export class SkyfangApp {
   private expandedLogId: string | null = null;
   private saveFeedback: { kind: 'ok' | 'err'; text: string } | null = null;
   private confirmResetPending = false;
+  private confirmAbortPending = false;
   private toastTimer = 0;
 
   // Cached DOM references for smooth 12fps HUD updates without recreating DOM
@@ -73,6 +75,9 @@ export class SkyfangApp {
     bossPartsRow: HTMLElement;
     muteBtn: HTMLButtonElement;
     pauseBtn: HTMLButtonElement;
+    navHangar: HTMLButtonElement;
+    navLogs: HTMLButtonElement;
+    navSave: HTMLButtonElement;
     stageOverlay: HTMLElement;
     modalBackdrop: HTMLElement;
     modalTitle: HTMLElement;
@@ -81,6 +86,7 @@ export class SkyfangApp {
     // Mobile elements
     mShieldFill: HTMLElement;
     mHullFill: HTMLElement;
+    mOdFill: HTMLElement;
     mScore: HTMLElement;
     mWave: HTMLElement;
     mActionPad: HTMLElement;
@@ -194,6 +200,7 @@ export class SkyfangApp {
                 <div class="mobile-bars">
                   <div class="meter-track"><div class="meter-fill fill-shield" id="m-shield-fill" style="width:100%"></div></div>
                   <div class="meter-track"><div class="meter-fill fill-hull" id="m-hull-fill" style="width:100%"></div></div>
+                  <div class="meter-track slim"><div class="meter-fill fill-overdrive" id="m-od-fill" style="width:0%"></div></div>
                 </div>
                 <div class="mobile-score">
                   <span class="s" id="m-score">0</span>
@@ -333,6 +340,9 @@ export class SkyfangApp {
       bossPartsRow: q('#boss-parts-row'),
       muteBtn: q<HTMLButtonElement>('#btn-mute'),
       pauseBtn: q<HTMLButtonElement>('#btn-pause'),
+      navHangar: q<HTMLButtonElement>('#nav-hangar'),
+      navLogs: q<HTMLButtonElement>('#nav-logs'),
+      navSave: q<HTMLButtonElement>('#nav-save'),
       stageOverlay: q('#stage-overlay'),
       modalBackdrop: q('#modal-backdrop'),
       modalTitle: q('#modal-title'),
@@ -340,6 +350,7 @@ export class SkyfangApp {
       toast: q('#toast-float'),
       mShieldFill: q('#m-shield-fill'),
       mHullFill: q('#m-hull-fill'),
+      mOdFill: q('#m-od-fill'),
       mScore: q('#m-score'),
       mWave: q('#m-wave'),
       mActionPad: q('#mobile-action-pad'),
@@ -357,9 +368,9 @@ export class SkyfangApp {
         this.engine.togglePause();
       }
     });
-    q('#nav-hangar').addEventListener('click', () => this.openModal('hangar'));
-    q('#nav-logs').addEventListener('click', () => this.openModal('logs'));
-    q('#nav-save').addEventListener('click', () => this.openModal('save'));
+    this.els.navHangar.addEventListener('click', () => this.openModal('hangar'));
+    this.els.navLogs.addEventListener('click', () => this.openModal('logs'));
+    this.els.navSave.addEventListener('click', () => this.openModal('save'));
     q('#modal-close').addEventListener('click', () => this.closeModal());
     this.els.modalBackdrop.addEventListener('click', (e) => {
       if (e.target === this.els.modalBackdrop) this.closeModal();
@@ -501,9 +512,17 @@ export class SkyfangApp {
       this.els.bossBanner.classList.add('hidden');
     }
 
+    // Lock out right-sidebar menu buttons while actively in combat/pause/airdrop
+    const inActiveRun =
+      snap.mode === 'playing' || snap.mode === 'paused' || snap.mode === 'airdrop';
+    this.els.navHangar.disabled = inActiveRun;
+    this.els.navLogs.disabled = inActiveRun;
+    this.els.navSave.disabled = inActiveRun;
+
     // Mobile compact HUD & circular controls
     this.els.mShieldFill.style.width = `${shieldPct}%`;
     this.els.mHullFill.style.width = `${hullPct}%`;
+    this.els.mOdFill.style.width = `${snap.overdriveCharge}%`;
     this.els.mScore.textContent = snap.score.toLocaleString();
     this.els.mWave.textContent = `T${snap.theaterIndex + 1} · W${snap.waveInTheater}/5`;
     this.els.mActionPad.classList.toggle('hidden', snap.mode !== 'playing');
@@ -514,6 +533,7 @@ export class SkyfangApp {
 
     // Stage overlays for pause / playing
     if (snap.mode === 'playing') {
+      this.confirmAbortPending = false;
       this.els.stageOverlay.classList.add('hidden');
     } else if (snap.mode === 'paused') {
       this.renderPauseOverlay();
@@ -550,21 +570,27 @@ export class SkyfangApp {
       <div class="title-hero">
         <div class="title-kicker">MODERN AIR SUPERIORITY ROGUELITE</div>
         <h1>苍穹截击 · Skyfang Ace</h1>
-        <p>${renderRichCopy('雷达多目标 [锁定] 导弹 [齐射] × 360° 桶滚 [热焰弹] × 极限 [擦弹] 超载')}</p>
+        <p class="title-sub-line">
+          <span class="nowrap">${renderRichCopy('雷达多目标 [锁定] 导弹 [齐射]')}</span>
+          <span class="title-sep">×</span>
+          <span class="nowrap">${renderRichCopy('360° 桶滚 [热焰弹]')}</span>
+          <span class="title-sep">×</span>
+          <span class="nowrap">${renderRichCopy('极限 [擦弹] 超载')}</span>
+        </p>
       </div>
 
       <div class="jet-grid">${cardsHtml}</div>
 
       <div class="cta-stack">
-        <button type="button" class="btn btn-primary" id="btn-sortie" style="padding:12px;font-size:15px;">
-          🚀 立即起飞截击（${JET_SPECS[selected].code} ${JET_SPECS[selected].name}）
+        <button type="button" class="btn btn-primary btn-sortie-main" id="btn-sortie">
+          ▸ 立即起飞截击（${JET_SPECS[selected].code} ${JET_SPECS[selected].name}）
         </button>
         <div class="cta-row">
           <button type="button" class="btn" id="btn-title-hangar">机库改装 (${this.save.merit})</button>
           <button type="button" class="btn" id="btn-title-logs">王牌日志 Top50</button>
           <button type="button" class="btn" id="btn-title-save">存档管理</button>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--text-dim);padding:2px 4px;">
+        <div class="title-meta-row">
           <span>最高战绩：${this.save.bestScore.toLocaleString()} 分 · 最高波次 W${this.save.bestWave}</span>
           <button type="button" class="icon-btn" id="btn-title-salvo" style="font-size:11px;">
             齐射模式：${this.save.autoSalvo ? '自动' : '手动'}
@@ -648,6 +674,23 @@ export class SkyfangApp {
 
   private renderPauseOverlay(): void {
     this.els.stageOverlay.classList.remove('hidden');
+    const pendingMerit = this.latestHud?.meritRun ?? 0;
+
+    const abortSection = this.confirmAbortPending
+      ? `
+        <div class="pause-confirm-box">
+          <div class="pause-confirm-title">确认结束本次出击并返回基地？</div>
+          <p class="pause-confirm-desc">
+            返航将立即结算本局已获功勋（<strong style="color:var(--emerald);">+${pendingMerit} 功勋</strong>）并同步最高战绩，当前波次与局内空投进度不会保留。
+          </p>
+          <div class="pause-confirm-actions">
+            <button type="button" class="btn btn-danger" id="btn-abort-confirm">确认返回基地</button>
+            <button type="button" class="btn" id="btn-abort-cancel">取消</button>
+          </div>
+        </div>
+      `
+      : '<button type="button" class="btn btn-danger" id="btn-abort">结束出击并返回基地</button>';
+
     this.els.stageOverlay.innerHTML = `
       <div class="debrief-card">
         <div class="title-hero">
@@ -658,11 +701,14 @@ export class SkyfangApp {
         <button type="button" class="btn btn-primary" id="btn-resume" style="padding:11px;">▶ 继续空战</button>
         <button type="button" class="btn" id="btn-pause-salvo">导弹火控模式：${this.save.autoSalvo ? '自动齐射' : '手动齐射'}</button>
         <button type="button" class="btn" id="btn-pause-mute">音效状态：${this.save.muted ? '已静音' : '开启'}</button>
-        <button type="button" class="btn btn-danger" id="btn-abort">结束出击并返回基地</button>
+        ${abortSection}
       </div>
     `;
 
-    this.els.stageOverlay.querySelector('#btn-resume')?.addEventListener('click', () => this.engine.togglePause());
+    this.els.stageOverlay.querySelector('#btn-resume')?.addEventListener('click', () => {
+      this.confirmAbortPending = false;
+      this.engine.togglePause();
+    });
     this.els.stageOverlay.querySelector('#btn-pause-salvo')?.addEventListener('click', () => {
       this.toggleAutoSalvo();
       this.renderPauseOverlay();
@@ -672,8 +718,25 @@ export class SkyfangApp {
       this.renderPauseOverlay();
     });
     this.els.stageOverlay.querySelector('#btn-abort')?.addEventListener('click', () => {
+      this.confirmAbortPending = true;
+      this.renderPauseOverlay();
+    });
+    this.els.stageOverlay.querySelector('#btn-abort-cancel')?.addEventListener('click', () => {
+      this.confirmAbortPending = false;
+      this.renderPauseOverlay();
+    });
+    this.els.stageOverlay.querySelector('#btn-abort-confirm')?.addEventListener('click', () => {
+      const summary = this.engine.getAbortSummary();
+      this.save = commitAbortedSortie(this.save, summary);
+      this.confirmAbortPending = false;
+      this.engine.syncSave(this.save);
       this.engine.returnToTitle();
       this.renderTitleOverlay();
+      if (summary.meritEarned > 0) {
+        this.showToast(`已返航基地，结算本局功勋 +${summary.meritEarned}`);
+      } else {
+        this.showToast('已返航基地机库');
+      }
     });
   }
 
@@ -772,6 +835,10 @@ export class SkyfangApp {
   }
 
   private openModal(kind: ModalKind): void {
+    const mode = this.engine.getMode();
+    if (mode === 'playing' || mode === 'paused' || mode === 'airdrop') {
+      return;
+    }
     this.activeModal = kind;
     this.saveFeedback = null;
     this.confirmResetPending = false;

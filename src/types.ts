@@ -96,6 +96,7 @@ export interface UpgradeDef {
   icon: string;
   badges: BadgeTag[];
   description: string;
+  effects: string[];
   apply: (state: PlayerBuildState) => void;
 }
 
@@ -108,6 +109,7 @@ export interface HangarUpgradeDef {
   costStep: number;
   badge: BadgeTag;
   description: string;
+  effects: string[];
   perLevelLabel: (level: number) => string;
 }
 

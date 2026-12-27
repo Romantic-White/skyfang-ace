@@ -233,6 +233,7 @@ export class SkyfangGameEngine {
   // Strict 1:1 uniform pixel scaling metrics (ZERO distortion on any screen!)
   private uniformScale = 1;
   private worldH = 800;
+  private offsetX = 0;
 
   private mode: GameModeState = 'title';
   private jetId: JetId = 'j20';
@@ -414,10 +415,19 @@ export class SkyfangGameEngine {
       this.canvas.height = targetH;
     }
 
-    this.uniformScale = rect.width / PLAYFIELD_W;
-    this.worldH = Math.max(480, rect.height / this.uniformScale);
+    const minLandscapeWorldH = 520;
+    const widthScale = rect.width / PLAYFIELD_W;
+    if (rect.height / widthScale < minLandscapeWorldH) {
+      this.uniformScale = rect.height / minLandscapeWorldH;
+      this.worldH = minLandscapeWorldH;
+      this.offsetX = Math.max(0, (rect.width / this.uniformScale - PLAYFIELD_W) / 2);
+    } else {
+      this.uniformScale = widthScale;
+      this.worldH = Math.max(480, rect.height / this.uniformScale);
+      this.offsetX = 0;
+    }
     const s = dpr * this.uniformScale;
-    this.ctx.setTransform(s, 0, 0, s, 0, 0);
+    this.ctx.setTransform(s, 0, 0, s, this.offsetX * s, 0);
 
     this.py = Math.max(66, Math.min(this.worldH - 44, this.py));
   }
@@ -774,7 +784,7 @@ export class SkyfangGameEngine {
       this.pushAwacs(
         'AWACS 天眼',
         'alert',
-        `高危警报！${theater.boss.name}（${theater.boss.codename}）切入空域，优先拆解外翼炮塔！`,
+        `[暴击] 高危目标 ${theater.boss.name}（${theater.boss.codename}）切入空域 · 优先 [锁定] 拆解外翼炮塔！`,
       );
       return;
     }
@@ -971,7 +981,7 @@ export class SkyfangGameEngine {
       const rect = this.canvas.getBoundingClientRect();
       const s = this.uniformScale || rect.width / PLAYFIELD_W || 1;
       return {
-        x: (clientX - rect.left) / s,
+        x: (clientX - rect.left) / s - this.offsetX,
         y: (clientY - rect.top) / s,
       };
     };
@@ -2755,8 +2765,26 @@ export class SkyfangGameEngine {
       ctx.translate(sx, sy);
     }
 
-    // Layer 1: Cosine-feathered seamless satellite theater terrain (ZERO mirror seam!)
-    assetManager.drawTheaterBackground(ctx, theater.id, PLAYFIELD_W, this.worldH, this.scrollY);
+    // Layer 1: Cosine-feathered seamless satellite theater terrain (full-bleed in landscape too!)
+    const fullW = PLAYFIELD_W + this.offsetX * 2;
+    ctx.save();
+    ctx.translate(-this.offsetX, 0);
+    assetManager.drawTheaterBackground(ctx, theater.id, fullW, this.worldH, this.scrollY);
+    ctx.restore();
+
+    if (this.offsetX > 12) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 232, 255, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([8, 10]);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, this.worldH);
+      ctx.moveTo(PLAYFIELD_W, 0);
+      ctx.lineTo(PLAYFIELD_W, this.worldH);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Layer 2: Volumetric pre-baked cumulus cloud sprites (ZERO geometric ovals!)
     this.renderCloudLayer(ctx, 'mid');
@@ -2800,7 +2828,7 @@ export class SkyfangGameEngine {
       grad.addColorStop(0, 'rgba(210, 32, 32, 0)');
       grad.addColorStop(1, `rgba(215, 36, 42, ${this.hullFlash * 0.42})`);
       ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, PLAYFIELD_W, this.worldH);
+      ctx.fillRect(-this.offsetX, 0, fullW, this.worldH);
     }
 
     ctx.restore();

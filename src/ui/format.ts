@@ -27,10 +27,21 @@ export function escapeHtml(raw: string): string {
 
 export function renderRichCopy(text: string): string {
   const safe = escapeHtml(text);
-  return safe.replace(/\[([^\]]+)\]/g, (_match, tag: string) => {
+  // Highlight numeric bonuses & multipliers first (before injecting HTML tags)
+  const withNums = safe.replace(
+    /([+\-×]\d+(?:\.\d+)?%?(?:px)?|\b\d+(?:\.\d+)?(?:%|°|px|目标|架|路|选\s*1|次|秒))/g,
+    '<strong class="num-hl">$1</strong>',
+  );
+  return withNums.replace(/\[([^\]]+)\]/g, (_match, tag: string) => {
     const cls = BADGE_CLASS_MAP[tag as BadgeTag] ?? 'badge-cyan';
     return `<span class="kw-badge ${cls}">${tag}</span>`;
   });
+}
+
+export function renderEffectList(lines: string[], compact = false): string {
+  return `<ul class="effect-list${compact ? ' compact' : ''}">${lines
+    .map((line) => `<li class="effect-line">${renderRichCopy(line)}</li>`)
+    .join('')}</ul>`;
 }
 
 export function renderBadgeChip(tag: BadgeTag): string {

@@ -10,6 +10,7 @@ export const HANGAR_UPGRADES: HangarUpgradeDef[] = [
     costStep: 35,
     badge: '装甲',
     description: '永久强化机架复合 [装甲] 上限，显著提高高压缠斗容错。',
+    effects: ['[装甲] 每级永久 +18 结构装甲上限', '高压弹幕缠斗容错率全面提升'],
     perLevelLabel: (lv) => `+${lv * 18} 结构装甲`,
   },
   {
@@ -21,6 +22,7 @@ export const HANGAR_UPGRADES: HangarUpgradeDef[] = [
     costStep: 40,
     badge: '护盾',
     description: '永久扩容 [护盾] 上限并加速脱战自动回充。',
+    effects: ['[护盾] 每级永久 +16 偏导护盾上限', '[护盾] 脱战自动回充速度每级 +12%'],
     perLevelLabel: (lv) => `+${lv * 16} 偏导护盾 / +${lv * 12}% 回充`,
   },
   {
@@ -32,6 +34,7 @@ export const HANGAR_UPGRADES: HangarUpgradeDef[] = [
     costStep: 45,
     badge: '主炮',
     description: '永久强化 [主炮] 与追踪导弹基础毁伤火力。',
+    effects: ['[主炮] 每级永久 +10% 航炮基础伤害', '[齐射] 同步提升 +10% 追踪导弹伤害'],
     perLevelLabel: (lv) => `+${lv * 10}% 全武器伤害`,
   },
   {
@@ -43,6 +46,7 @@ export const HANGAR_UPGRADES: HangarUpgradeDef[] = [
     costStep: 60,
     badge: '锁定',
     description: '永久增加初始 [锁定] 目标数与雷达扫描速率。',
+    effects: ['[锁定] 每级初始多目标锁定上限 +1', '[锁定] 相控阵雷达扫频速率每级 +14%'],
     perLevelLabel: (lv) => `+${lv} 初始锁定 / +${lv * 14}% 扫频`,
   },
   {
@@ -54,6 +58,7 @@ export const HANGAR_UPGRADES: HangarUpgradeDef[] = [
     costStep: 85,
     badge: '超频',
     description: '扩展每波战术空投可选槽位，从 3 选 1 扩容至最高 6 选 1。',
+    effects: ['[超频] 每级额外增加 +1 个战术空投槽位', '空投选项从 3 选 1 扩展至最高 6 选 1'],
     perLevelLabel: (lv) => `空投 ${3 + lv} 选 1`,
   },
   {
@@ -65,6 +70,7 @@ export const HANGAR_UPGRADES: HangarUpgradeDef[] = [
     costStep: 45,
     badge: '热焰弹',
     description: '永久缩短 360° 桶滚与 [热焰弹] 抛洒冷却时间。',
+    effects: ['[热焰弹] 每级缩短 -8% 桶滚与抛洒冷却', '更频繁规避高密度弹幕与追踪导弹'],
     perLevelLabel: (lv) => `-${lv * 8}% 冷却`,
   },
 ];

@@ -22,7 +22,7 @@ import {
   persistSave,
   recordFlightLog,
 } from '../engine/storage';
-import { escapeHtml, formatDuration, renderBadgeChip, renderRichCopy } from './format';
+import { escapeHtml, formatDuration, renderBadgeChip, renderEffectList, renderRichCopy } from './format';
 
 type ModalKind = 'none' | 'hangar' | 'logs' | 'save';
 type LogSortKey = 'score' | 'wave' | 'kills' | 'date';
@@ -194,13 +194,22 @@ export class SkyfangApp {
           <div class="stage-frame">
             <canvas id="game-canvas"></canvas>
 
-            <!-- Mobile Compact Top HUD -->
+            <!-- Mobile Compact Top HUD (4-corner split in landscape) -->
             <div class="mobile-top-hud" id="mobile-top-hud">
               <div class="mobile-top-row">
                 <div class="mobile-bars">
-                  <div class="meter-track"><div class="meter-fill fill-shield" id="m-shield-fill" style="width:100%"></div></div>
-                  <div class="meter-track"><div class="meter-fill fill-hull" id="m-hull-fill" style="width:100%"></div></div>
-                  <div class="meter-track slim"><div class="meter-fill fill-overdrive" id="m-od-fill" style="width:0%"></div></div>
+                  <div class="m-bar-item">
+                    <span class="m-bar-lbl">护盾</span>
+                    <div class="meter-track"><div class="meter-fill fill-shield" id="m-shield-fill" style="width:100%"></div></div>
+                  </div>
+                  <div class="m-bar-item">
+                    <span class="m-bar-lbl">装甲</span>
+                    <div class="meter-track"><div class="meter-fill fill-hull" id="m-hull-fill" style="width:100%"></div></div>
+                  </div>
+                  <div class="m-bar-item">
+                    <span class="m-bar-lbl">超载</span>
+                    <div class="meter-track slim"><div class="meter-fill fill-overdrive" id="m-od-fill" style="width:0%"></div></div>
+                  </div>
                 </div>
                 <div class="mobile-score">
                   <span class="s" id="m-score">0</span>
@@ -218,8 +227,8 @@ export class SkyfangApp {
             <!-- Boss Multi-Part Status Banner -->
             <div class="boss-hud-banner hidden" id="boss-hud-banner">
               <div class="boss-hud-title">
-                <span id="boss-hud-name">BOSS</span>
-                <span id="boss-hud-code">CODE</span>
+                <span><span class="kw-badge badge-crimson">高危目标</span> <span id="boss-hud-name">BOSS</span></span>
+                <span class="boss-hud-code" id="boss-hud-code">CODE</span>
               </div>
               <div class="boss-hp-track"><div class="boss-hp-fill" id="boss-hp-fill" style="width:100%"></div></div>
               <div class="boss-parts-row" id="boss-parts-row"></div>
@@ -489,7 +498,7 @@ export class SkyfangApp {
         (m) => `
         <div class="awacs-msg ${m.level}">
           <div class="awacs-meta">[${m.timeText}] ${escapeHtml(m.sender)}</div>
-          <div>${escapeHtml(m.text)}</div>
+          <div>${renderRichCopy(m.text)}</div>
         </div>`,
       )
       .join('');
@@ -543,6 +552,8 @@ export class SkyfangApp {
   private renderTitleOverlay(): void {
     this.els.stageOverlay.classList.remove('hidden');
     const selected = this.save.selectedJet;
+    const selJet = JET_SPECS[selected];
+    const selThumb = assetManager.getJetPreviewDataUrl(selected);
 
     const cardsHtml = JET_ORDER.map((id) => {
       const jet = JET_SPECS[id];
@@ -553,52 +564,74 @@ export class SkyfangApp {
         <button type="button" class="jet-card ${isSel ? 'selected' : ''} ${unlocked ? '' : 'locked'}" data-jet="${id}">
           <div class="jet-card-top">
             <img src="${thumb}" alt="${escapeHtml(jet.name)}" />
-            <div>
+            <div style="min-width:0;">
               <div class="jet-card-code">${jet.code} · ${jet.role}</div>
               <div class="jet-card-name">${escapeHtml(jet.name)} ${unlocked ? '' : `🔒 ${jet.unlockCost} 功勋`}</div>
             </div>
           </div>
-          <div class="jet-card-desc">${renderRichCopy(jet.summary)}</div>
           <div class="jet-card-traits">
-            ${jet.traits.map((t) => `<div>• ${renderRichCopy(t)}</div>`).join('')}
+            ${renderEffectList(jet.traits, true)}
           </div>
         </button>
       `;
     }).join('');
 
     this.els.stageOverlay.innerHTML = `
-      <div class="title-hero">
-        <div class="title-kicker">MODERN AIR SUPERIORITY ROGUELITE</div>
-        <h1>苍穹截击 · Skyfang Ace</h1>
-        <p class="title-sub-line">
-          <span class="nowrap">${renderRichCopy('雷达多目标 [锁定] 导弹 [齐射]')}</span>
-          <span class="title-sep">×</span>
-          <span class="nowrap">${renderRichCopy('360° 桶滚 [热焰弹]')}</span>
-          <span class="title-sep">×</span>
-          <span class="nowrap">${renderRichCopy('极限 [擦弹] 超载')}</span>
-        </p>
-      </div>
+      <div class="title-screen-layout">
+        <div class="title-left-col">
+          <div class="title-hero">
+            <div class="title-kicker">MODERN AIR SUPERIORITY ROGUELITE</div>
+            <h1>苍穹截击 · Skyfang Ace</h1>
+            <p class="title-sub-line">
+              <span class="nowrap">${renderRichCopy('雷达多目标 [锁定] 导弹 [齐射]')}</span>
+              <span class="title-sep">×</span>
+              <span class="nowrap">${renderRichCopy('360° 桶滚 [热焰弹]')}</span>
+              <span class="title-sep">×</span>
+              <span class="nowrap">${renderRichCopy('极限 [擦弹] 超载')}</span>
+            </p>
+          </div>
 
-      <div class="jet-grid">${cardsHtml}</div>
-
-      <div class="cta-stack">
-        <button type="button" class="btn btn-primary btn-sortie-main" id="btn-sortie">
-          ▸ 立即起飞截击（${JET_SPECS[selected].code} ${JET_SPECS[selected].name}）
-        </button>
-        <div class="cta-row">
-          <button type="button" class="btn" id="btn-title-hangar">机库改装 (${this.save.merit})</button>
-          <button type="button" class="btn" id="btn-title-logs">王牌日志 Top50</button>
-          <button type="button" class="btn" id="btn-title-save">存档管理</button>
+          <div class="jet-grid">${cardsHtml}</div>
         </div>
-        <div class="title-meta-row">
-          <span>最高战绩：${this.save.bestScore.toLocaleString()} 分 · 最高波次 W${this.save.bestWave}</span>
-          <button type="button" class="icon-btn" id="btn-title-salvo" style="font-size:11px;">
-            齐射模式：${this.save.autoSalvo ? '自动' : '手动'}
-          </button>
+
+        <div class="title-right-col">
+          <div class="selected-jet-panel">
+            <div class="selected-jet-head">
+              <img src="${selThumb}" alt="${escapeHtml(selJet.name)}" />
+              <div style="min-width:0;">
+                <div class="jet-card-code">${selJet.callsign} · ${selJet.role}</div>
+                <div class="selected-jet-title">${selJet.code} ${escapeHtml(selJet.name)}</div>
+              </div>
+            </div>
+            <div class="jet-spec-chips">
+              <span class="jet-spec-chip">护盾 <strong class="num-hl">${selJet.baseShield}</strong></span>
+              <span class="jet-spec-chip">装甲 <strong class="num-hl">${selJet.baseHull}</strong></span>
+              <span class="jet-spec-chip">锁定 <strong class="num-hl">${selJet.maxLocks}</strong></span>
+              <span class="jet-spec-chip">航速 <strong class="num-hl">${selJet.speed}</strong></span>
+            </div>
+            ${renderEffectList(selJet.traits, true)}
+          </div>
+
+          <div class="cta-stack">
+            <button type="button" class="btn btn-primary btn-sortie-main" id="btn-sortie">
+              ▸ 立即起飞截击（${selJet.code} ${selJet.name}）
+            </button>
+            <div class="cta-row">
+              <button type="button" class="btn" id="btn-title-hangar">机库改装 (${this.save.merit})</button>
+              <button type="button" class="btn" id="btn-title-logs">王牌日志 Top50</button>
+              <button type="button" class="btn" id="btn-title-save">存档管理</button>
+            </div>
+            <div class="title-meta-row">
+              <span class="num-val">最高战绩：${this.save.bestScore.toLocaleString()} 分 · 最高波次 W${this.save.bestWave}</span>
+              <button type="button" class="icon-btn salvo-mini-btn" id="btn-title-salvo">
+                齐射：${this.save.autoSalvo ? '自动' : '手动'}
+              </button>
+            </div>
+          </div>
+
+          <div class="version-stamp">苍穹截击 · Skyfang Ace v0.1.0 &nbsp;|&nbsp; by Romantic-White</div>
         </div>
       </div>
-
-      <div class="version-stamp">苍穹截击 · Skyfang Ace v0.1.0 &nbsp;|&nbsp; by Romantic-White</div>
     `;
 
     this.els.stageOverlay.querySelectorAll<HTMLButtonElement>('[data-jet]').forEach((btn) => {
@@ -646,10 +679,15 @@ export class SkyfangApp {
         const badgeHtml = u.badges.map((b) => renderBadgeChip(b)).join(' ');
         return `
           <button type="button" class="airdrop-card ${u.rarity}" data-pick="${idx}">
-            <div class="airdrop-hotkey">${idx + 1}</div>
+            <div class="airdrop-top-row">
+              <div class="airdrop-hotkey">${idx + 1}</div>
+              <div class="airdrop-title-wrap">
+                <h4><span>${escapeHtml(u.icon)} ${escapeHtml(u.name)}</span></h4>
+                <div class="airdrop-badges">${badgeHtml}</div>
+              </div>
+            </div>
             <div class="airdrop-body">
-              <h4><span>${escapeHtml(u.icon)} ${escapeHtml(u.name)}</span> ${badgeHtml}</h4>
-              <p>${renderRichCopy(u.description)}</p>
+              ${renderEffectList(u.effects, true)}
             </div>
           </button>
         `;
@@ -660,7 +698,7 @@ export class SkyfangApp {
       <div class="airdrop-header">
         <div class="title-kicker">TACTICAL AIRDROP // 战术空投强化</div>
         <h2>选择 1 项战机武装改装</h2>
-        <p>点击卡片或直接按数字键 1 ~ ${choices.length} 快速挂载，机翼同步完成战后整备。</p>
+        <p>点击卡片或直接按数字键 <strong class="num-hl">1 ~ ${choices.length}</strong> 快速挂载，机翼同步完成战后整备。</p>
       </div>
       <div class="airdrop-grid">${cardsHtml}</div>
     `;
@@ -692,16 +730,19 @@ export class SkyfangApp {
       : '<button type="button" class="btn btn-danger" id="btn-abort">结束出击并返回基地</button>';
 
     this.els.stageOverlay.innerHTML = `
-      <div class="debrief-card">
+      <div class="debrief-card pause-panel">
         <div class="title-hero">
           <div class="title-kicker">TACTICAL PAUSE</div>
           <h1>空战战术暂停</h1>
-          <p>当前战区：${escapeHtml(this.latestHud?.theaterName ?? '')} · 第 ${this.latestHud?.waveInTheater ?? 1}/5 波</p>
+          <p class="num-val">当前战区：${escapeHtml(this.latestHud?.theaterName ?? '')} · 第 ${this.latestHud?.waveInTheater ?? 1}/5 波</p>
         </div>
-        <button type="button" class="btn btn-primary" id="btn-resume" style="padding:11px;">▶ 继续空战</button>
-        <button type="button" class="btn" id="btn-pause-salvo">导弹火控模式：${this.save.autoSalvo ? '自动齐射' : '手动齐射'}</button>
-        <button type="button" class="btn" id="btn-pause-mute">音效状态：${this.save.muted ? '已静音' : '开启'}</button>
-        ${abortSection}
+        <div class="pause-actions-grid">
+          <button type="button" class="btn btn-primary" id="btn-resume">▶ 继续空战</button>
+          <button type="button" class="btn" id="btn-pause-salvo">导弹火控：${this.save.autoSalvo ? '自动齐射' : '手动齐射'}</button>
+          <button type="button" class="btn" id="btn-pause-mute">音效状态：${this.save.muted ? '已静音' : '开启'}</button>
+          ${this.confirmAbortPending ? '' : abortSection}
+        </div>
+        ${this.confirmAbortPending ? abortSection : ''}
       </div>
     `;
 
@@ -764,51 +805,55 @@ export class SkyfangApp {
             .join('');
 
     this.els.stageOverlay.innerHTML = `
-      <div class="debrief-card">
-        <div class="title-hero" style="margin-bottom:4px;">
-          <div class="title-kicker">${clearedCampaign ? 'CAMPAIGN VICTORY' : 'SORTIE DEBRIEFING'}</div>
-          <h1>${heading}</h1>
-          <p>${escapeHtml(sub)}</p>
-        </div>
-
-        <div class="debrief-grade-row">
-          <div>
-            <div style="font-size:11px;color:var(--cyan);font-family:var(--font-mono);">${escapeHtml(log.jetName)}</div>
-            <div style="font-size:22px;font-weight:900;color:#ffd573;font-family:var(--font-mono);">${log.score.toLocaleString()} PTS</div>
-            <div style="font-size:11px;color:var(--emerald);">功勋奖励 +${log.meritEarned}（总功勋 ${this.save.merit}）</div>
+      <div class="debrief-card debrief-landscape-wrap">
+        <div class="debrief-col-stats">
+          <div class="debrief-grade-row">
+            <div>
+              <div style="font-size:11px;color:var(--cyan);font-family:var(--font-mono);">${escapeHtml(log.jetName)}</div>
+              <div class="num-val" style="font-size:22px;font-weight:900;color:#ffd573;font-family:var(--font-mono);">${log.score.toLocaleString()} PTS</div>
+              <div class="num-val" style="font-size:11px;color:var(--emerald);">功勋奖励 +${log.meritEarned}（总功勋 ${this.save.merit}）</div>
+            </div>
+            <div class="debrief-grade-badge">${log.grade}</div>
           </div>
-          <div class="debrief-grade-badge">${log.grade}</div>
+
+          <div class="debrief-stats-grid">
+            <div class="sys-box"><span class="k">推进波次</span><span class="v">W${log.wave}</span></div>
+            <div class="sys-box"><span class="k">击落敌机</span><span class="v">${log.kills} 架</span></div>
+            <div class="sys-box"><span class="k">最高连击</span><span class="v amber">${log.maxCombo} HIT</span></div>
+            <div class="sys-box"><span class="k">极限擦弹</span><span class="v cyan">${log.grazeCount} 次</span></div>
+            <div class="sys-box"><span class="k">空战时长</span><span class="v">${formatDuration(log.durationSec)}</span></div>
+            <div class="sys-box"><span class="k">空投模块</span><span class="v">${log.upgrades.length} 项</span></div>
+          </div>
+
+          <div class="debrief-mods-box">${modHtml}</div>
         </div>
 
-        <div class="debrief-stats-grid">
-          <div class="sys-box"><span class="k">推进波次</span><span class="v">W${log.wave}</span></div>
-          <div class="sys-box"><span class="k">击落敌机</span><span class="v">${log.kills} 架</span></div>
-          <div class="sys-box"><span class="k">最高连击</span><span class="v amber">${log.maxCombo} HIT</span></div>
-          <div class="sys-box"><span class="k">极限擦弹</span><span class="v cyan">${log.grazeCount} 次</span></div>
-          <div class="sys-box"><span class="k">空战时长</span><span class="v">${formatDuration(log.durationSec)}</span></div>
-          <div class="sys-box"><span class="k">空投模块</span><span class="v">${log.upgrades.length} 项</span></div>
-        </div>
+        <div class="debrief-col-actions">
+          <div class="title-hero" style="margin-bottom:4px;">
+            <div class="title-kicker">${clearedCampaign ? 'CAMPAIGN VICTORY' : 'SORTIE DEBRIEFING'}</div>
+            <h1>${heading}</h1>
+            <p>${escapeHtml(sub)}</p>
+          </div>
 
-        <div style="display:flex;flex-wrap:wrap;gap:5px;max-height:76px;overflow-y:auto;">${modHtml}</div>
+          ${
+            clearedCampaign
+              ? '<button type="button" class="btn btn-amber" id="btn-endless" style="padding:11px;font-size:14px;">🔥 携带当前构筑进入【无尽王牌模式】</button>'
+              : ''
+          }
 
-        ${
-          clearedCampaign
-            ? '<button type="button" class="btn btn-amber" id="btn-endless" style="padding:11px;font-size:14px;">🔥 携带当前构筑进入【无尽王牌模式】</button>'
-            : ''
-        }
+          <div style="font-size:11px;color:var(--text-muted);text-align:center;">
+            本局战绩已自动归档，可前往「王牌日志」复盘详情并保存战绩图。
+          </div>
 
-        <div style="font-size:11px;color:var(--text-muted);text-align:center;">
-          本局战绩已自动归档，可前往「王牌日志」复盘详情并保存战绩图。
-        </div>
+          <button type="button" class="btn btn-primary" id="btn-retry" style="padding:11px;font-size:14px;">
+            再来一局
+          </button>
 
-        <button type="button" class="btn btn-primary" id="btn-retry" style="padding:11px;font-size:14px;">
-          再来一局
-        </button>
-
-        <div class="cta-row">
-          <button type="button" class="btn" id="btn-debrief-logs">王牌日志</button>
-          <button type="button" class="btn" id="btn-debrief-hangar">机库改装</button>
-          <button type="button" class="btn" id="btn-debrief-title">返回大厅</button>
+          <div class="cta-row">
+            <button type="button" class="btn" id="btn-debrief-logs">王牌日志</button>
+            <button type="button" class="btn" id="btn-debrief-hangar">机库改装</button>
+            <button type="button" class="btn" id="btn-debrief-title">返回大厅</button>
+          </div>
         </div>
       </div>
     `;
@@ -876,13 +921,18 @@ export class SkyfangApp {
         <div class="hangar-card">
           <div class="jet-card-top">
             <img src="${thumb}" alt="${escapeHtml(jet.name)}" style="width:42px;height:42px;" />
-            <div>
-              <div class="jet-card-code">${jet.code}</div>
+            <div style="min-width:0;">
+              <div class="jet-card-code">${jet.code} · ${jet.role}</div>
               <div style="font-weight:800;font-size:13px;">${escapeHtml(jet.name)}</div>
             </div>
           </div>
-          <p>${renderRichCopy(jet.summary)}</p>
-          <button type="button" class="btn ${selected ? 'btn-primary' : ''}" data-hangar-jet="${id}" ${
+          <div class="jet-spec-chips">
+            <span class="jet-spec-chip">护盾 <strong class="num-hl">${jet.baseShield}</strong></span>
+            <span class="jet-spec-chip">装甲 <strong class="num-hl">${jet.baseHull}</strong></span>
+            <span class="jet-spec-chip">锁定 <strong class="num-hl">${jet.maxLocks}</strong></span>
+          </div>
+          ${renderEffectList(jet.traits, true)}
+          <button type="button" class="btn ${selected ? 'btn-primary' : ''}" style="margin-top:auto;" data-hangar-jet="${id}" ${
             !unlocked && this.save.merit < jet.unlockCost ? 'disabled' : ''
           }>
             ${selected ? '✓ 当前主战机' : unlocked ? '切换为主战机' : `解锁（${jet.unlockCost} 功勋）`}
@@ -899,11 +949,11 @@ export class SkyfangApp {
         <div class="hangar-card">
           <h4>
             <span>${escapeHtml(def.icon)} ${escapeHtml(def.name)}</span>
-            <span style="font-family:var(--font-mono);color:var(--cyan);">LV.${lv}/${def.maxLevel}</span>
+            <span class="num-val" style="font-family:var(--font-mono);color:var(--cyan);">LV.${lv}/${def.maxLevel}</span>
           </h4>
-          <div>${renderBadgeChip(def.badge)} <span style="font-size:11px;color:var(--amber);margin-left:4px;">${def.perLevelLabel(lv)}</span></div>
-          <p>${renderRichCopy(def.description)}</p>
-          <button type="button" class="btn ${maxed ? '' : 'btn-primary'}" data-hangar-upg="${def.id}" ${
+          <div class="hangar-cur-row">${renderBadgeChip(def.badge)} <span class="num-val" style="font-size:11px;color:var(--amber);margin-left:4px;">当前 ${def.perLevelLabel(lv)}</span></div>
+          ${renderEffectList(def.effects, true)}
+          <button type="button" class="btn ${maxed ? '' : 'btn-primary'}" style="margin-top:auto;" data-hangar-upg="${def.id}" ${
             maxed || this.save.merit < cost ? 'disabled' : ''
           }>
             ${maxed ? '已满级 MAX' : `升级改装（${cost} 功勋）`}

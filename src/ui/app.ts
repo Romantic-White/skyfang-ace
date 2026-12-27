@@ -23,6 +23,13 @@ import {
   recordFlightLog,
 } from '../engine/storage';
 import { escapeHtml, formatDuration, renderBadgeChip, renderEffectList, renderRichCopy } from './format';
+import {
+  getFullscreenIconSvg,
+  isFullscreenActive,
+  isFullscreenSupported,
+  onFullscreenChange,
+  toggleFullscreen,
+} from './fullscreen';
 
 type ModalKind = 'none' | 'hangar' | 'logs' | 'save';
 type LogSortKey = 'score' | 'wave' | 'kills' | 'date';
@@ -73,6 +80,8 @@ export class SkyfangApp {
     bossCode: HTMLElement;
     bossHpFill: HTMLElement;
     bossPartsRow: HTMLElement;
+    stageFrame: HTMLElement;
+    fsBtn: HTMLButtonElement;
     muteBtn: HTMLButtonElement;
     pauseBtn: HTMLButtonElement;
     navHangar: HTMLButtonElement;
@@ -220,6 +229,7 @@ export class SkyfangApp {
 
             <!-- Stage Top Right Quick Controls -->
             <div class="stage-top-bar">
+              <button type="button" class="icon-btn fs-icon-btn" id="btn-fullscreen" title="全屏" aria-label="全屏"></button>
               <button type="button" class="icon-btn" id="btn-mute">🔊</button>
               <button type="button" class="icon-btn" id="btn-pause">⏸</button>
             </div>
@@ -347,6 +357,8 @@ export class SkyfangApp {
       bossCode: q('#boss-hud-code'),
       bossHpFill: q('#boss-hp-fill'),
       bossPartsRow: q('#boss-parts-row'),
+      stageFrame: q('.stage-frame'),
+      fsBtn: q<HTMLButtonElement>('#btn-fullscreen'),
       muteBtn: q<HTMLButtonElement>('#btn-mute'),
       pauseBtn: q<HTMLButtonElement>('#btn-pause'),
       navHangar: q<HTMLButtonElement>('#nav-hangar'),
@@ -371,6 +383,9 @@ export class SkyfangApp {
 
     // Bind static buttons
     q('#btn-salvo-toggle').addEventListener('click', () => this.toggleAutoSalvo());
+    this.els.fsBtn.addEventListener('click', () => {
+      void toggleFullscreen();
+    });
     this.els.muteBtn.addEventListener('click', () => this.toggleMute());
     this.els.pauseBtn.addEventListener('click', () => {
       if (this.engine.getMode() === 'playing' || this.engine.getMode() === 'paused') {
@@ -401,6 +416,29 @@ export class SkyfangApp {
 
     this.syncMuteIcon();
     this.syncSalvoModeLabel();
+    this.syncFullscreenButton();
+    onFullscreenChange(() => {
+      this.syncFullscreenButton();
+      this.engine.resizeCanvas();
+    });
+  }
+
+  private syncFullscreenButton(): void {
+    const supported = isFullscreenSupported();
+    const active = supported && isFullscreenActive();
+    const label = active ? '退出全屏' : '全屏';
+    this.els.fsBtn.classList.toggle('hidden', !supported);
+    this.els.stageFrame.classList.toggle('has-fs-btn', supported);
+    if (supported) {
+      this.els.fsBtn.innerHTML = getFullscreenIconSvg(active);
+      this.els.fsBtn.classList.toggle('is-active', active);
+      this.els.fsBtn.title = label;
+      this.els.fsBtn.setAttribute('aria-label', label);
+    }
+    const pauseFsBtn = this.els.stageOverlay.querySelector<HTMLButtonElement>('#btn-pause-fullscreen');
+    if (pauseFsBtn) {
+      pauseFsBtn.textContent = active ? '退出全屏' : '全屏显示';
+    }
   }
 
   private showToast(text: string): void {
@@ -740,6 +778,13 @@ export class SkyfangApp {
           <button type="button" class="btn btn-primary" id="btn-resume">▶ 继续空战</button>
           <button type="button" class="btn" id="btn-pause-salvo">导弹火控：${this.save.autoSalvo ? '自动齐射' : '手动齐射'}</button>
           <button type="button" class="btn" id="btn-pause-mute">音效状态：${this.save.muted ? '已静音' : '开启'}</button>
+          ${
+            isFullscreenSupported()
+              ? `<button type="button" class="btn" id="btn-pause-fullscreen">${
+                  isFullscreenActive() ? '退出全屏' : '全屏显示'
+                }</button>`
+              : ''
+          }
           ${this.confirmAbortPending ? '' : abortSection}
         </div>
         ${this.confirmAbortPending ? abortSection : ''}
@@ -757,6 +802,9 @@ export class SkyfangApp {
     this.els.stageOverlay.querySelector('#btn-pause-mute')?.addEventListener('click', () => {
       this.toggleMute();
       this.renderPauseOverlay();
+    });
+    this.els.stageOverlay.querySelector('#btn-pause-fullscreen')?.addEventListener('click', () => {
+      void toggleFullscreen();
     });
     this.els.stageOverlay.querySelector('#btn-abort')?.addEventListener('click', () => {
       this.confirmAbortPending = true;

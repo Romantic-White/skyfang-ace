@@ -80,16 +80,16 @@ export function exportCombatPosterPng(log: FlightLogEntry): void {
   ctx.fillStyle = 'rgba(56, 232, 255, 0.12)';
   ctx.fillRect(46, 46, 650, 36);
   ctx.fillStyle = '#38e8ff';
-  ctx.font = 'bold 15px "Segoe UI", system-ui, sans-serif';
+  ctx.font = 'bold 15px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
   ctx.fillText('TACTICAL SORTIE DEBRIEFING // 苍穹截击 · SKYFANG ACE', 62, 70);
 
   // Title & Callsign
   ctx.fillStyle = '#f2fbff';
-  ctx.font = '900 44px "Segoe UI", system-ui, sans-serif';
+  ctx.font = '900 44px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
   ctx.fillText('王牌空战战术战报', 46, 140);
 
   ctx.fillStyle = '#ffb14a';
-  ctx.font = 'bold 20px "Segoe UI", system-ui, sans-serif';
+  ctx.font = 'bold 20px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
   const modeTag = log.endlessMode
     ? '无尽王牌模式'
     : log.clearedCampaign
@@ -108,10 +108,10 @@ export function exportCombatPosterPng(log: FlightLogEntry): void {
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#ffd573';
-  ctx.font = '900 52px "Segoe UI", system-ui, sans-serif';
+  ctx.font = '900 52px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(log.grade, 0, 18);
-  ctx.font = 'bold 11px "Segoe UI", system-ui, sans-serif';
+  ctx.font = 'bold 11px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
   ctx.fillStyle = '#9fdcff';
   ctx.fillText('ACE GRADE', 0, 36);
   ctx.restore();
@@ -142,28 +142,28 @@ export function exportCombatPosterPng(log: FlightLogEntry): void {
     ctx.stroke();
 
     ctx.fillStyle = '#84bad6';
-    ctx.font = 'bold 13px "Segoe UI", system-ui, sans-serif';
+    ctx.font = 'bold 13px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
     ctx.fillText(label, bx + 16, by + 28);
 
     ctx.fillStyle = idx === 0 ? '#ffd573' : '#e8f9ff';
-    ctx.font = '900 28px "Segoe UI", system-ui, sans-serif';
+    ctx.font = '900 28px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
     ctx.fillText(val, bx + 16, by + 64);
   });
 
   // Equipped Airdrop Modules section
   ctx.fillStyle = '#38e8ff';
-  ctx.font = 'bold 15px "Segoe UI", system-ui, sans-serif';
+  ctx.font = 'bold 15px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
   ctx.fillText('本局战术空投挂载清单', 46, 444);
 
   const modules = log.upgrades.slice(0, 12);
   if (modules.length === 0) {
     ctx.fillStyle = '#7ca4bc';
-    ctx.font = '15px "Segoe UI", system-ui, sans-serif';
+    ctx.font = '15px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
     ctx.fillText('原厂标准挂载（未装备战术空投强化）', 46, 480);
   } else {
     let chipX = 46;
     let chipY = 462;
-    ctx.font = 'bold 14px "Segoe UI", system-ui, sans-serif';
+    ctx.font = 'bold 14px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
     for (const m of modules) {
       const label = `${m.icon} ${m.name} ×${m.count}`;
       const tw = ctx.measureText(label).width + 24;
@@ -208,18 +208,18 @@ export function exportCombatPosterPng(log: FlightLogEntry): void {
   ctx.stroke();
 
   ctx.fillStyle = '#38e8ff';
-  ctx.font = 'bold 14px "Segoe UI", system-ui, sans-serif';
+  ctx.font = 'bold 14px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
   ctx.fillText(`CALLSIGN // ${jet.callsign}`, 765, 518);
   ctx.fillStyle = '#eaf8ff';
-  ctx.font = 'bold 22px "Segoe UI", system-ui, sans-serif';
+  ctx.font = 'bold 22px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
   ctx.fillText(`${jet.code} ${jet.name}`, 765, 548);
   ctx.fillStyle = '#9ec7de';
-  ctx.font = '14px "Segoe UI", system-ui, sans-serif';
+  ctx.font = '14px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
   ctx.fillText(`功勋收益 +${log.meritEarned}  ·  ${new Date(log.dateIso).toLocaleString('zh-CN')}`, 765, 574);
 
   // Footer signature
   ctx.fillStyle = '#6da0bc';
-  ctx.font = 'bold 14px "Segoe UI", system-ui, sans-serif';
+  ctx.font = 'bold 14px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
   ctx.fillText('苍穹截击 · Skyfang Ace  v0.1.0  |  by Romantic-White', 46, height - 42);
 
   ctx.textAlign = 'right';

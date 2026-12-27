@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="radarBg" cx="50%" cy="50%" r="65%">
+      <stop offset="0%" stop-color="#102336"/>
+      <stop offset="100%" stop-color="#060C13"/>
+    </radialGradient>
+    <linearGradient id="jetFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#EAF7FF"/>
+      <stop offset="100%" stop-color="#9FCBE2"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#radarBg)"/>
+  <!-- Radar Sweep Sector -->
+  <path d="M256 256 L256 67 A189 189 0 0 1 442 225 Z" fill="#38E8FF" fill-opacity="0.1"/>
+  <!-- Radar Rings & Crosshair -->
+  <circle cx="256" cy="256" r="189" fill="none" stroke="#38E8FF" stroke-width="7" stroke-opacity="0.72"/>
+  <circle cx="256" cy="256" r="128" fill="none" stroke="#38E8FF" stroke-width="4" stroke-opacity="0.34"/>
+  <circle cx="256" cy="256" r="67" fill="none" stroke="#38E8FF" stroke-width="3.5" stroke-opacity="0.28"/>
+  <line x1="67" y1="256" x2="445" y2="256" stroke="#38E8FF" stroke-width="3" stroke-opacity="0.24"/>
+  <line x1="256" y1="67" x2="256" y2="445" stroke="#38E8FF" stroke-width="3" stroke-opacity="0.24"/>
+  <!-- Amber Lock-On Reticle Corners -->
+  <g fill="none" stroke="#FFB14A" stroke-width="9" stroke-linecap="square">
+    <path d="M113 146 V113 H146"/>
+    <path d="M366 113 H399 V146"/>
+    <path d="M399 366 V399 H366"/>
+    <path d="M146 399 H113 V366"/>
+  </g>
+  <!-- Afterburners -->
+  <g stroke-linecap="round">
+    <line x1="234" y1="348" x2="234" y2="394" stroke="#38E8FF" stroke-width="16" stroke-opacity="0.85"/>
+    <line x1="278" y1="348" x2="278" y2="394" stroke="#38E8FF" stroke-width="16" stroke-opacity="0.85"/>
+    <line x1="234" y1="348" x2="234" y2="379" stroke="#FFC660" stroke-width="8"/>
+    <line x1="278" y1="348" x2="278" y2="379" stroke="#FFC660" stroke-width="8"/>
+  </g>
+  <!-- Stealth Fighter Silhouette -->
+  <polygon points="256,108 275,174 317,210 310,230 282,233 384,297 374,325 292,312 315,356 287,356 274,340 256,348 238,340 225,356 197,356 220,312 138,325 128,297 230,233 202,230 195,210 237,174" fill="url(#jetFill)" stroke="#38E8FF" stroke-width="4" stroke-linejoin="round"/>
+  <polygon points="256,169 267,215 256,246 245,215" fill="#0E2A42"/>
+  <line x1="252" y1="184" x2="250" y2="220" stroke="#76F0FF" stroke-width="3.5" stroke-linecap="round"/>
+</svg>

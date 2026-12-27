@@ -599,7 +599,7 @@ export function exportSaveJson(save: SaveDataV1): string {
   return JSON.stringify(
     {
       game: 'skyfang-ace',
-      version: 'v0.1.0',
+      version: 'v0.1.1',
       author: 'Romantic-White',
       exportedAt: new Date().toISOString(),
       code,
@@ -614,7 +614,7 @@ export async function exportSaveJsonAsync(save: SaveDataV1): Promise<string> {
   return JSON.stringify(
     {
       game: 'skyfang-ace',
-      version: 'v0.1.0',
+      version: 'v0.1.1',
       author: 'Romantic-White',
       exportedAt: new Date().toISOString(),
       code,

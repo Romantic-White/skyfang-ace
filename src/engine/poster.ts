@@ -220,7 +220,7 @@ export function exportCombatPosterPng(log: FlightLogEntry): void {
   // Footer signature
   ctx.fillStyle = '#6da0bc';
   ctx.font = 'bold 14px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
-  ctx.fillText('苍穹截击 · Skyfang Ace  v0.1.0  |  by Romantic-White', 46, height - 42);
+  ctx.fillText('苍穹截击 · Skyfang Ace  v0.1.1  |  by Romantic-White', 46, height - 42);
 
   ctx.textAlign = 'right';
   ctx.fillStyle = '#38e8ff';

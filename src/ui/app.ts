@@ -305,7 +305,7 @@ export class SkyfangApp {
           </div>
 
           <div class="panel-footer">
-            <span>Skyfang Ace v0.1.0</span>
+            <span>Skyfang Ace v0.1.1</span>
             <span>by Romantic-White</span>
           </div>
         </aside>
@@ -668,7 +668,7 @@ export class SkyfangApp {
             </div>
           </div>
 
-          <div class="version-stamp">苍穹截击 · Skyfang Ace v0.1.0 &nbsp;|&nbsp; by Romantic-White</div>
+          <div class="version-stamp">苍穹截击 · Skyfang Ace v0.1.1 &nbsp;|&nbsp; by Romantic-White</div>
         </div>
       </div>
     `;

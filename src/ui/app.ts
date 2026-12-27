@@ -15,9 +15,9 @@ import { exportCombatPosterPng } from '../engine/poster';
 import {
   commitAbortedSortie,
   createDefaultSave,
-  encodeSaveCode,
-  exportSaveJson,
-  importSaveJson,
+  encodeSaveCodeAsync,
+  exportSaveJsonAsync,
+  importSaveJsonAsync,
   loadSave,
   persistSave,
   recordFlightLog,
@@ -43,6 +43,7 @@ export class SkyfangApp {
   private logSort: LogSortKey = 'score';
   private expandedLogId: string | null = null;
   private saveFeedback: { kind: 'ok' | 'err'; text: string } | null = null;
+  private saveRenderSeq = 0;
   private confirmResetPending = false;
   private confirmAbortPending = false;
   private toastTimer = 0;
@@ -1168,7 +1169,8 @@ export class SkyfangApp {
 
   private renderSaveModal(): void {
     this.els.modalTitle.textContent = '跨设备存档管理（FNV-1a 防篡改校验）';
-    const currentCode = encodeSaveCode(this.save);
+    const seq = ++this.saveRenderSeq;
+    const codePromise = encodeSaveCodeAsync(this.save);
 
     const feedbackHtml = this.saveFeedback
       ? `<div class="status-banner ${this.saveFeedback.kind}">${escapeHtml(this.saveFeedback.text)}</div>`
@@ -1178,19 +1180,19 @@ export class SkyfangApp {
 
     this.els.modalBody.innerHTML = `
       <div style="font-size:12px;color:var(--text-dim);line-height:1.5;">
-        支持在电脑浏览器与手机端之间无损同步功勋、已解锁战机、机库改装与 Top 50 飞行日志。专属前缀 <code style="color:var(--cyan);">SKYFANG1:</code> 自动拦截其他游戏或被篡改的存档。
+        支持在电脑浏览器与手机端之间无损同步功勋、已解锁战机、机库改装与 Top 50 飞行日志。采用压缩前缀 <code style="color:var(--cyan);">SKYFANG2:</code>（兼容旧版 <code style="color:var(--cyan);">SKYFANG1:</code> 与 <code style="color:var(--cyan);">.json</code>），自动拦截其他游戏或被篡改的存档。
       </div>
       ${feedbackHtml}
 
-      <div class="panel-title">导出当前存档</div>
-      <textarea class="save-textarea" id="save-export-box" readonly>${escapeHtml(currentCode)}</textarea>
+      <div class="panel-title" id="save-export-title">导出当前存档（生成中…）</div>
+      <textarea class="save-textarea" id="save-export-box" readonly></textarea>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button type="button" class="btn btn-primary" id="btn-copy-save">📋 一键复制 SKYFANG1: 存档码</button>
+        <button type="button" class="btn btn-primary" id="btn-copy-save">📋 一键复制存档码</button>
         <button type="button" class="btn" id="btn-dl-json">💾 导出 .json 备份文件</button>
       </div>
 
-      <div class="panel-title" style="margin-top:6px;">导入存档（粘贴存档码或选择 .json）</div>
-      <textarea class="save-textarea" id="save-import-box" placeholder="在此粘贴 SKYFANG1:... 单行存档码，或直接粘贴官方导出的 JSON 内容"></textarea>
+      <div class="panel-title" style="margin-top:6px;">导入存档（支持 SKYFANG2:、旧版 SKYFANG1: 或 .json）</div>
+      <textarea class="save-textarea" id="save-import-box" placeholder="在此粘贴 SKYFANG2:... 或旧版 SKYFANG1:... 单行存档码，或直接粘贴官方导出的 JSON 内容"></textarea>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <button type="button" class="btn btn-amber" id="btn-apply-import">📥 校验并导入存档</button>
         <label class="btn" style="display:inline-flex;align-items:center;cursor:pointer;">
@@ -1212,20 +1214,38 @@ export class SkyfangApp {
       </div>
     `;
 
+    void codePromise.then(({ code, version }) => {
+      if (seq !== this.saveRenderSeq || this.activeModal !== 'save') return;
+      const box = this.els.modalBody.querySelector<HTMLTextAreaElement>('#save-export-box');
+      if (box) box.value = code;
+      const title = this.els.modalBody.querySelector<HTMLElement>('#save-export-title');
+      if (title) {
+        const tag = version === 2 ? 'SKYFANG2 压缩' : 'SKYFANG1';
+        title.textContent = `导出当前存档（${tag} · 共 ${code.length} 字符）`;
+      }
+    });
+
     this.els.modalBody.querySelector('#btn-copy-save')?.addEventListener('click', async () => {
+      const { code, version } = await codePromise;
+      if (seq !== this.saveRenderSeq) return;
+      const prefixLabel = version === 2 ? 'SKYFANG2:' : 'SKYFANG1:';
       try {
-        await navigator.clipboard.writeText(currentCode);
-        this.saveFeedback = { kind: 'ok', text: '已复制 SKYFANG1: 单行存档码到剪贴板！' };
+        await navigator.clipboard.writeText(code);
+        this.saveFeedback = { kind: 'ok', text: `已复制 ${prefixLabel} 单行存档码（${code.length} 字符）到剪贴板！` };
       } catch {
         const box = this.els.modalBody.querySelector<HTMLTextAreaElement>('#save-export-box');
-        box?.select();
+        if (box) {
+          box.value = code;
+          box.select();
+        }
         this.saveFeedback = { kind: 'ok', text: '已全选上方存档码，请按 Ctrl+C 复制。' };
       }
       this.renderSaveModal();
     });
 
-    this.els.modalBody.querySelector('#btn-dl-json')?.addEventListener('click', () => {
-      const blob = new Blob([exportSaveJson(this.save)], { type: 'application/json;charset=utf-8' });
+    this.els.modalBody.querySelector('#btn-dl-json')?.addEventListener('click', async () => {
+      const jsonText = await exportSaveJsonAsync(this.save);
+      const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -1236,8 +1256,9 @@ export class SkyfangApp {
       this.renderSaveModal();
     });
 
-    const handleImportText = (rawText: string) => {
-      const res = importSaveJson(rawText);
+    const handleImportText = async (rawText: string) => {
+      const res = await importSaveJsonAsync(rawText);
+      if (seq !== this.saveRenderSeq || this.activeModal !== 'save') return;
       if (!res.ok) {
         this.saveFeedback = { kind: 'err', text: res.error };
         this.renderSaveModal();
@@ -1260,7 +1281,7 @@ export class SkyfangApp {
     this.els.modalBody.querySelector('#btn-apply-import')?.addEventListener('click', () => {
       const val =
         this.els.modalBody.querySelector<HTMLTextAreaElement>('#save-import-box')?.value ?? '';
-      handleImportText(val);
+      void handleImportText(val);
     });
 
     this.els.modalBody
@@ -1269,7 +1290,9 @@ export class SkyfangApp {
         const file = (e.target as HTMLInputElement).files?.[0];
         if (!file) return;
         const reader = new FileReader();
-        reader.onload = () => handleImportText(String(reader.result ?? ''));
+        reader.onload = () => {
+          void handleImportText(String(reader.result ?? ''));
+        };
         reader.readAsText(file);
       });
 

@@ -5,11 +5,13 @@ import {
   type CloudInstance,
   type DebrisPiece,
   type ElectricArc,
+  type EwPulseRing,
   type LingeringSmokeRibbon,
   type MuzzleFlash,
   type Particle,
   type ShockwaveRing,
   type SmokeTrailPoint,
+  type VaporCone,
 } from './combatTypes';
 
 const MAX_PARTICLES = 280;
@@ -27,6 +29,8 @@ export class CombatVfxSystem {
   public lingeringTrails: LingeringSmokeRibbon[] = [];
   public muzzleFlashes: MuzzleFlash[] = [];
   public ciwsBursts: CiwsBurst[] = [];
+  public vaporCones: VaporCone[] = [];
+  public ewPulseRings: EwPulseRing[] = [];
 
   public initClouds(worldH: number): void {
     this.clouds = [];
@@ -64,6 +68,12 @@ export class CombatVfxSystem {
     this.lingeringTrails = [];
     this.muzzleFlashes = [];
     this.ciwsBursts = [];
+    this.vaporCones = [];
+    this.ewPulseRings = [];
+  }
+
+  public reset(): void {
+    this.clearCombat();
   }
 
   public updateClouds(dt: number, scrollBoost: number, worldH: number): void {
@@ -142,6 +152,110 @@ export class CombatVfxSystem {
       maxLife: duration,
       color,
       lineWidth,
+    });
+  }
+
+  public spawnVaporCone(
+    x: number,
+    y: number,
+    maxRadius = 64,
+    color = 'rgba(235, 246, 255, 0.85)',
+  ): void {
+    const duration = 0.32;
+    this.vaporCones.push({
+      x,
+      y,
+      radius: maxRadius * 0.24,
+      maxRadius,
+      life: duration,
+      maxLife: duration,
+      color,
+    });
+  }
+
+  public spawnEwPulseRing(
+    x: number,
+    y: number,
+    maxRadius: number,
+    color = '#5ee8d4',
+  ): void {
+    const duration = 0.44;
+    this.ewPulseRings.push({
+      x,
+      y,
+      radius: 16,
+      maxRadius,
+      life: duration,
+      maxLife: duration,
+      color,
+    });
+  }
+
+  public spawnPlayerDamageSmoke(x: number, y: number): void {
+    const shade = 28 + Math.floor(Math.random() * 18);
+    this.particles.push({
+      x: x + (Math.random() - 0.5) * 3,
+      y: y + (Math.random() - 0.5) * 2,
+      vx: (Math.random() - 0.5) * 16 + 6,
+      vy: 78 + Math.random() * 38,
+      size: 2.6 + Math.random() * 1.1,
+      endSize: 8.8 + Math.random() * 3.2,
+      life: 0.36 + Math.random() * 0.16,
+      maxLife: 0.52,
+      color: `rgba(${shade}, ${shade + 2}, ${shade + 6}, 0.56)`,
+      kind: 'smoke',
+    });
+
+    if (Math.random() < 0.32) {
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * 2.5,
+        y,
+        vx: (Math.random() - 0.5) * 58 + 12,
+        vy: 96 + Math.random() * 68,
+        size: 1.2,
+        endSize: 0.35,
+        life: 0.14 + Math.random() * 0.08,
+        maxLife: 0.22,
+        color: Math.random() < 0.45 ? '#fff2cc' : '#ff9a38',
+        kind: 'shrapnel',
+      });
+    }
+  }
+
+  public spawnShardCollectSpark(
+    x: number,
+    y: number,
+    kind: 'merit' | 'overdrive',
+  ): void {
+    const primary = kind === 'merit' ? '#f5c451' : '#5ee09b';
+    const bright = kind === 'merit' ? '#fff4c8' : '#d6ffea';
+    for (let i = 0; i < 3; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 58 + Math.random() * 68;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        size: 1.35,
+        endSize: 0.35,
+        life: 0.12 + Math.random() * 0.06,
+        maxLife: 0.18,
+        color: i === 0 ? bright : primary,
+        kind: 'graze_arc',
+      });
+    }
+    this.particles.push({
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      size: 2.8,
+      endSize: 8.5,
+      life: 0.065,
+      maxLife: 0.065,
+      color: bright,
+      kind: 'flash',
     });
   }
 
@@ -402,6 +516,26 @@ export class CombatVfxSystem {
     for (let i = this.electricArcs.length - 1; i >= 0; i--) {
       this.electricArcs[i].life -= dt;
       if (this.electricArcs[i].life <= 0) this.electricArcs.splice(i, 1);
+    }
+
+    for (let i = this.vaporCones.length - 1; i >= 0; i--) {
+      const vc = this.vaporCones[i];
+      vc.life -= dt;
+      const t = 1 - Math.max(0, vc.life / vc.maxLife);
+      const ease = 1 - (1 - t) * (1 - t);
+      vc.radius = vc.maxRadius * (0.24 + 0.76 * ease);
+      vc.y += 42 * dt;
+      if (vc.life <= 0) this.vaporCones.splice(i, 1);
+    }
+
+    for (let i = this.ewPulseRings.length - 1; i >= 0; i--) {
+      const ew = this.ewPulseRings[i];
+      ew.life -= dt;
+      const t = 1 - Math.max(0, ew.life / ew.maxLife);
+      const inv = 1 - t;
+      const ease = 1 - inv * inv * inv;
+      ew.radius = 16 + (ew.maxRadius - 16) * ease;
+      if (ew.life <= 0) this.ewPulseRings.splice(i, 1);
     }
   }
 }

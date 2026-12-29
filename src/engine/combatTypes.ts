@@ -1,8 +1,11 @@
 import type {
   BossPartDef,
+  CorridorChoice,
+  CorridorNodeKind,
   DifficultyId,
   EnemyKind,
   EnemySpriteKey,
+  FieldShopOffer,
   FlightLogEntry,
   GameModeState,
   HudSnapshot,
@@ -13,6 +16,8 @@ import type {
   OverdriveSignatureId,
   PickupKind,
   PlayerBuildState,
+  SpWeaponId,
+  StyleRank,
   SynergyDef,
   TheaterSpec,
   UpgradeDef,
@@ -32,7 +37,14 @@ export interface AirdropPromptPayload {
   isBossRushPack?: boolean;
   packRemaining?: number;
   ownedIds: string[];
+  ownedCounts: Record<string, number>;
   activeSynergies: string[];
+  apexUpgrades: string[];
+  runMerit: number;
+  shopOffers: FieldShopOffer[];
+  isBlackMarket?: boolean;
+  corridorChoices?: CorridorChoice[];
+  selectedCorridorId?: CorridorNodeKind;
 }
 
 export interface RunFinishPayload {
@@ -40,6 +52,10 @@ export interface RunFinishPayload {
   clearedCampaign: boolean;
   extras: FlightLogRecordExtras;
   unlockedMedals: MedalDef[];
+  pilotXpEarned: number;
+  jetMasteryXpEarned: number;
+  masteryLeveledUp?: number;
+  rankLeveledUp?: string;
 }
 
 export interface GameCallbacks {
@@ -144,6 +160,10 @@ export interface HomingMissile {
   trail: SmokeTrailPoint[];
   cluster: number;
   isMini?: boolean;
+  spWeaponKind?: SpWeaponId;
+  pierceShields?: boolean;
+  clearsBullets?: boolean;
+  splitOnHit?: boolean;
 }
 
 export interface EnemyBullet {
@@ -297,6 +317,83 @@ export interface ShockwaveRing {
   lineWidth: number;
 }
 
+export interface CancelShard {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  kind: 'merit' | 'overdrive';
+  trail: Array<{ x: number; y: number }>;
+}
+
+export interface VaporCone {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
+export interface EmlBeam {
+  x: number;
+  y1: number;
+  y2: number;
+  width: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface EwPulseRing {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
+export interface AlliedStrike {
+  x: number;
+  y: number;
+  vy: number;
+  targetY: number;
+  life: number;
+  detonated: boolean;
+}
+
+export interface HazardLane {
+  x: number;
+  width: number;
+  timer: number;
+  duration: number;
+  activeLife: number;
+  struck: boolean;
+}
+
+export interface BossDeathCascade {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  spriteKey: EnemySpriteKey;
+  dualAce?: boolean;
+  timer: number;
+  duration: number;
+  nextBlastTimer: number;
+  blastStep: number;
+}
+
+export interface TutorialHint {
+  keyBadge: string;
+  text: string;
+  progress?: string;
+}
+
 export interface BossPartState {
   id: string;
   name: string;
@@ -342,6 +439,10 @@ export interface EnemyEntity {
   hoverY: number;
   isElite?: boolean;
   dualAce?: boolean;
+  isHvt?: boolean;
+  hvtTimer?: number;
+  hvtMaxTimer?: number;
+  hvtName?: string;
   bossPhase: number;
   phase2Threshold: number;
   phase3Threshold?: number;
@@ -422,6 +523,16 @@ export interface CombatRenderContext {
   particles: Particle[];
   locks: LockEntry[];
   executeMark: ExecuteMarkState | null;
+  cancelShards: CancelShard[];
+  vaporCones: VaporCone[];
+  emlBeams: EmlBeam[];
+  ewPulseRings: EwPulseRing[];
+  alliedStrikes: AlliedStrike[];
+  hazardLanes: HazardLane[];
+  bossDeathCascade: BossDeathCascade | null;
+  styleRank: StyleRank;
+  tutorialHint: TutorialHint | null;
+  playerHullRatio: number;
   feel: GameFeelController;
   weather: WeatherSystem;
   getBossPartPos: (boss: EnemyEntity, part: BossPartState) => { x: number; y: number };

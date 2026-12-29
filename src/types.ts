@@ -10,6 +10,24 @@ export type JetId =
 
 export type LiveryId = 'standard' | 'arctic' | 'ace';
 
+export type SpWeaponId =
+  | 'aam_std'
+  | 'hvaa'
+  | 'lagm'
+  | 'swarm_pod'
+  | 'eml_rail'
+  | 'iews_pod';
+
+export type CorridorNodeKind =
+  | 'standard'
+  | 'ace_intercept'
+  | 'black_market'
+  | 'tanker_refuel'
+  | 'ecm_storm'
+  | 'flagship';
+
+export type StyleRank = 'D' | 'C' | 'B' | 'A' | 'S' | 'SS' | 'ACE';
+
 export type TheaterId =
   | 'ocean'
   | 'canyon'
@@ -108,7 +126,10 @@ export type IconId =
   | 'copy'
   | 'download'
   | 'upload'
-  | 'folder';
+  | 'folder'
+  | 'route'
+  | 'shop'
+  | 'star';
 
 export type BadgeTag =
   | '锁定'
@@ -130,7 +151,9 @@ export type BadgeTag =
   | '激光'
   | '燃烧'
   | '补给'
-  | '协同';
+  | '协同'
+  | '外挂'
+  | '觉醒';
 
 export type OverdriveSignatureId =
   | 'phantom_salvo'
@@ -152,6 +175,78 @@ export interface LiverySpec {
   stripeColor?: string;
   unlockCost: number;
   unlockHint: string;
+}
+
+export interface SpWeaponSpec {
+  id: SpWeaponId;
+  code: string;
+  name: string;
+  shortName: string;
+  role: string;
+  icon: IconId;
+  unlockCost: number;
+  summary: string;
+  traits: string[];
+  lockCapMult: number; // multiplier on maxLocks (min 1)
+  lockSpeedMult: number;
+  damageMult: number;
+  cooldownMult: number;
+  blastRadiusBonus: number;
+  speedMult: number;
+  projectilesPerLock: number;
+  pierceShields?: boolean;
+  clearsBulletsOnBlast?: boolean;
+  isRailgunBeam?: boolean;
+  isEwWave?: boolean;
+}
+
+export interface CorridorChoice {
+  id: CorridorNodeKind;
+  code: string;
+  name: string;
+  tag: string;
+  risk: 'low' | 'medium' | 'high' | 'boss';
+  icon: IconId;
+  summary: string;
+  rewards: string[];
+  hazards: string[];
+}
+
+export interface FieldShopOffer {
+  id: 'field_repair' | 'extra_reroll' | 'extra_module' | 'overdrive_boost';
+  name: string;
+  cost: number;
+  icon: IconId;
+  desc: string;
+  purchased: boolean;
+}
+
+export interface DamageBreakdown {
+  cannon: number;
+  missile: number;
+  wingman: number;
+  synergy: number;
+  overdrive: number;
+}
+
+export interface PilotRankDef {
+  level: number;
+  code: string;
+  title: string;
+  minXp: number;
+  stars: number; // 1..4
+  bars: number; // 1..3
+}
+
+export interface JetMasteryBonus {
+  level: number; // 1..5
+  xp: number;
+  nextLevelXp: number;
+  speedBonus: number;
+  damageBonus: number;
+  extraLocks: number;
+  overdriveBonus: number;
+  unlockedTitle: string;
 }
 
 export interface JetSpec {
@@ -253,6 +348,8 @@ export interface UpgradeDef {
   description: string;
   effects: string[];
   synergyPartners?: string[];
+  apexName?: string;
+  apexDesc?: string;
   apply: (state: PlayerBuildState) => void;
 }
 
@@ -374,7 +471,12 @@ export interface PlayerBuildState {
   executeMarkLevel: number;
   damageReduction: number;
   overclockCount: number;
+  spWeaponDamageBonus: number;
+  spWeaponCooldownMult: number;
+  styleGainMult: number;
+  cancelShardMult: number;
   activeSynergies: string[];
+  apexUpgrades: string[];
 }
 
 export interface EquippedUpgradeEntry {
@@ -383,6 +485,7 @@ export interface EquippedUpgradeEntry {
   count: number;
   rarity: UpgradeDef['rarity'];
   icon: IconId;
+  apex?: boolean;
 }
 
 export interface AwacsMessage {
@@ -400,6 +503,7 @@ export interface FlightLogEntry {
   jetId: JetId;
   jetName: string;
   livery?: LiveryId;
+  spWeaponId?: SpWeaponId;
   gameMode?: GameModeType;
   difficulty?: DifficultyId;
   score: number;
@@ -413,10 +517,13 @@ export interface FlightLogEntry {
   clearedCampaign: boolean;
   endlessMode: boolean;
   grade: 'S+' | 'S' | 'A' | 'B' | 'C';
+  maxStyleRank?: StyleRank;
   meritEarned: number;
   upgrades: EquippedUpgradeEntry[];
   synergies?: string[];
   medalsEarned?: string[];
+  damageBreakdown?: DamageBreakdown;
+  pilotRankCode?: string;
 }
 
 export interface UserSettings {
@@ -436,7 +543,12 @@ export interface SaveDataV1 {
   unlockedJets: JetId[];
   selectedJet: JetId;
   selectedLiveries: Partial<Record<JetId, LiveryId>>;
-  unlockedLiveries: string[]; // format `${jetId}:${liveryId}`
+  unlockedLiveries: string[];
+  selectedSpWeapon: SpWeaponId;
+  unlockedSpWeapons: SpWeaponId[];
+  pilotXp: number;
+  jetMasteryXp: Partial<Record<JetId, number>>;
+  tutorialDone: boolean;
   autoSalvo: boolean;
   muted: boolean;
   difficulty: DifficultyId;
@@ -474,6 +586,7 @@ export interface HudSnapshot {
   difficulty: DifficultyId;
   jetId: JetId;
   livery: LiveryId;
+  spWeaponId: SpWeaponId;
   hull: number;
   maxHull: number;
   shield: number;
@@ -485,6 +598,9 @@ export interface HudSnapshot {
   maxCombo: number;
   grazeCount: number;
   kills: number;
+  styleRank: StyleRank;
+  styleProgress: number; // 0..1 within current tier
+  styleMult: number; // 1.0..3.5
   overdriveCharge: number;
   overdriveActive: boolean;
   overdriveName: string;
@@ -500,6 +616,7 @@ export interface HudSnapshot {
   ecmJammed: boolean;
   rwrThreatCount: number;
   rerollsLeft: number;
+  corridorKind: CorridorNodeKind;
   theaterIndex: number;
   theaterName: string;
   theaterCode: string;
@@ -514,8 +631,13 @@ export interface HudSnapshot {
   bossPhase: number;
   bossHpRatio: number;
   bossParts: Array<{ id: string; name: string; hpRatio: number; destroyed: boolean; isCore?: boolean }>;
+  hvtActive: boolean;
+  hvtName: string;
+  hvtTimeLeft: number;
+  hvtHpRatio: number;
   equippedUpgrades: EquippedUpgradeEntry[];
   activeSynergies: string[];
+  apexUpgrades: string[];
   awacsFeed: AwacsMessage[];
   durationSec: number;
   fps: number;
@@ -527,6 +649,7 @@ export interface RunMedalContext {
   gameMode: GameModeType;
   difficulty: DifficultyId;
   jetId: JetId;
+  spWeaponId: SpWeaponId;
   score: number;
   wave: number;
   kills: number;
@@ -537,6 +660,11 @@ export interface RunMedalContext {
   flawlessBossKilled: boolean;
   synergiesCount: number;
   overclocksCount: number;
+  apexCount: number;
+  maxStyleRank: StyleRank;
+  cancelShardsCollected: number;
+  hvtKillsInRun: number;
+  blackMarketEntered: boolean;
   theatersCleared: TheaterId[];
   save: SaveDataV1;
 }

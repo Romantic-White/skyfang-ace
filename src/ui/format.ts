@@ -21,6 +21,8 @@ const BADGE_CLASS_MAP: Record<BadgeTag, string> = {
   隐身: 'tag-steel',
   暴击: 'tag-red',
   黑市: 'tag-red',
+  外挂: 'tag-hud',
+  觉醒: 'tag-gold',
 };
 
 export function escapeHtml(raw: string): string {

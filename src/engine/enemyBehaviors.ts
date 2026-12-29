@@ -397,6 +397,64 @@ export function updateNonBossEnemy(
     en.stealthAlpha = 1;
   }
 
+  // HVT Ace Intruder: agile upper-airspace patrol while timer > 0, then boosts off harmlessly
+  if (en.isHvt) {
+    en.hvtTimer = Math.max(0, (en.hvtTimer ?? 0) - dt);
+    if (en.hvtTimer <= 0) {
+      en.vx += (en.x < PLAYFIELD_W / 2 ? -240 : 240) * dt;
+      en.vy = Math.min(-260, en.vy - 520 * dt);
+      en.x += en.vx * dt;
+      en.y += en.vy * dt;
+      return en.y < -85 || en.x < -80 || en.x > PLAYFIELD_W + 80;
+    }
+
+    if (en.y < en.hoverY) {
+      en.y += Math.max(120, en.vy) * dt * moveMul;
+    } else {
+      const targetX = PLAYFIELD_W / 2 + Math.sin(en.age * 1.95 + en.patternSeed) * 188;
+      const targetY = en.hoverY + Math.sin(en.age * 3.1 + en.patternSeed) * 42;
+      en.x += (targetX - en.x) * Math.min(1, dt * 3.6) * moveMul;
+      en.y += (targetY - en.y) * Math.min(1, dt * 3.6) * moveMul;
+    }
+    en.x = Math.max(36, Math.min(PLAYFIELD_W - 36, en.x));
+
+    if (!stunned && en.y >= 32 && en.y <= worldH - 140) {
+      en.fireTimer -= dt;
+      en.altFireTimer -= dt;
+      if (en.fireTimer <= 0) {
+        en.fireTimer = 2.05;
+        cb.spawnTelegraphLaser(
+          en.id,
+          en.x,
+          en.y + 22,
+          player.x,
+          player.y,
+          15,
+          '#f5c451',
+          0.86,
+          Math.round(17 * dmgMul),
+        );
+      }
+      if (en.altFireTimer <= 0) {
+        en.altFireTimer = 1.5;
+        const base = Math.atan2(player.y - en.y, player.x - en.x);
+        for (const off of [-0.16, 0, 0.16]) {
+          cb.fireBullet({
+            x: en.x,
+            y: en.y + 18,
+            vx: Math.cos(base + off) * 305 * bSpd,
+            vy: Math.sin(base + off) * 305 * bSpd,
+            radius: 4.2,
+            damage: Math.round(12 * dmgMul),
+            kind: 'tracer',
+            life: 5,
+          });
+        }
+      }
+    }
+    return false;
+  }
+
   // Movement by SpawnPattern & Kind
   if (en.kind === 'supply_transport') {
     en.x += en.vx * dt * moveMul;

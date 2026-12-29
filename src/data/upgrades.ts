@@ -15,6 +15,8 @@ export const AIRDROP_UPGRADES: UpgradeDef[] = [
     description: '扩展相控阵通道，锁定上限 +2（封顶 12）并提升 22% 雷达扫频速度。',
     effects: ['多目标锁定上限 +2（最高 12 目标）', '雷达扫频速度 +22%'],
     synergyPartners: ['wingman_squad'],
+    apexName: '全域相控阵觉醒',
+    apexDesc: '锁定速率额外 +35%，每次齐射额外追加 2 枚追击导弹',
     apply: (s) => {
       s.maxLocks = Math.min(12, s.maxLocks + 2);
       s.lockSpeed *= 1.22;
@@ -31,6 +33,8 @@ export const AIRDROP_UPGRADES: UpgradeDef[] = [
     description: '追踪导弹换装集束破片装药，威力 +28%，命中产生大范围高爆溅射。',
     effects: ['追踪导弹伤害 +28%', '导弹爆炸半径 +28px，集束阶数 +1'],
     synergyPartners: ['thermobaric_warhead'],
+    apexName: '集束子母弹觉醒',
+    apexDesc: '主导弹引爆后二次分裂出 3 枚自动寻的子母微弹',
     apply: (s) => {
       s.missileDamage *= 1.28;
       s.missileBlastRadius += 28;
@@ -48,6 +52,8 @@ export const AIRDROP_UPGRADES: UpgradeDef[] = [
     description: '加装机载全自动近防激光塔，主动拦截逼近机身的敌方导弹与危险弹幕。',
     effects: ['近防激光拦截阶数 +1', '自动点杀近距威胁弹幕与来袭导弹'],
     synergyPartners: ['salvo_expander'],
+    apexName: '双联近防觉醒',
+    apexDesc: 'CIWS 升级为双目标并行激光拦截并附带反伤电弧',
     apply: (s) => {
       s.ciwsLevel += 1;
     },
@@ -63,6 +69,8 @@ export const AIRDROP_UPGRADES: UpgradeDef[] = [
     description: '增派 1 架自主索敌隐身无人僚机协同护航，持续以微型航炮压制视野内目标。',
     effects: ['编队僚机数量 +1（上限 4 架）', '僚机自主索敌并持续齐射掩护'],
     synergyPartners: ['multilock_array'],
+    apexName: '蜂群编队觉醒',
+    apexDesc: '全员僚机获得高能脉冲激光束，定期穿透扫射前排敌群',
     apply: (s) => {
       s.wingmanCount = Math.min(4, s.wingmanCount + 1);
     },
@@ -78,6 +86,8 @@ export const AIRDROP_UPGRADES: UpgradeDef[] = [
     description: '热焰弹诱偏导弹后触发高热爆震清扫周围弹幕，并缩短 12% 桶滚冷却。',
     effects: ['热焰爆震阶数 +1，灼伤近距敌机并清弹', '桶滚与热焰弹冷却 -12%'],
     synergyPartners: ['emp_pulse'],
+    apexName: '凤凰火环觉醒',
+    apexDesc: '桶滚抛洒瞬间展开大范围清弹火环并延长无敌窗口',
     apply: (s) => {
       s.flareBlastLevel += 1;
       s.flareCooldown = Math.max(1.8, s.flareCooldown * 0.88);
@@ -109,6 +119,8 @@ export const AIRDROP_UPGRADES: UpgradeDef[] = [
     description: '主炮升级为高初速穿甲动能弹，穿透敌机纵列与重型装甲节点，伤害 +24%。',
     effects: ['主炮穿甲层数 +1，贯穿纵列目标', '航炮基础伤害 +24%'],
     synergyPartners: ['tungsten_core'],
+    apexName: '轨道贯穿觉醒',
+    apexDesc: '主炮每第 5 轮自动发射超高速高能穿透轨炮箭弹',
     apply: (s) => {
       s.piercingLevel += 1;
       s.cannonDamage *= 1.24;
@@ -125,6 +137,8 @@ export const AIRDROP_UPGRADES: UpgradeDef[] = [
     description: '航炮弹道额外增加 1 路齐射并提升 18% 射速，正面压制火力全面增强。',
     effects: ['航炮齐射弹道 +1 路（上限 6 路）', '航炮射速 +18%'],
     synergyPartners: ['flank_autocannon'],
+    apexName: '狂暴转管觉醒',
+    apexDesc: '连续命中叠加火控热机，最高额外 +30% 射速',
     apply: (s) => {
       s.cannonSpread = Math.min(6, s.cannonSpread + 1);
       s.cannonRate *= 1.18;
@@ -141,6 +155,8 @@ export const AIRDROP_UPGRADES: UpgradeDef[] = [
     description: '扩充 35 点偏导护盾并加速脱战回充，每次极限擦弹立即回复 5 点护盾。',
     effects: ['偏导护盾上限 +35，回充速率 +45%', '每次擦弹立即回复 +5 护盾'],
     synergyPartners: ['graze_capacitor'],
+    apexName: '零延迟相控盾觉醒',
+    apexDesc: '护盾回充启动延迟减半，满盾状态下主炮暴击率 +15%',
     apply: (s) => {
       s.maxShield += 35;
       s.shieldRegenRate *= 1.45;
@@ -687,6 +703,71 @@ export const AIRDROP_UPGRADES: UpgradeDef[] = [
       s.overdriveChargeMult *= 1.16;
       s.moveSpeed = Math.min(640, s.moveSpeed * 1.04);
       s.overclockCount += 1;
+    },
+  },
+
+  // =========================================================
+  // v2.0 外挂武器 / 战技评级 / 消弹晶簇 / 直连总线模块
+  // =========================================================
+  {
+    id: 'sp_hardpoint_amp',
+    name: '外挂弹架增压器',
+    category: 'missile',
+    rarity: 'tactical',
+    maxStacks: 3,
+    icon: 'missile',
+    badges: ['外挂', '齐射'],
+    description: '强化机翼重型外挂供电总线与装填驱动，显著提高特殊外挂伤害并缩短齐射间隔。',
+    effects: ['特殊外挂武器伤害 +24%', '特殊外挂齐射冷却 -12%'],
+    apply: (s) => {
+      s.spWeaponDamageBonus += 0.24;
+      s.spWeaponCooldownMult *= 0.88;
+    },
+  },
+  {
+    id: 'style_telemetry',
+    name: '王牌战技遥测仪',
+    category: 'weapon',
+    rarity: 'tactical',
+    maxStacks: 2,
+    icon: 'star',
+    badges: ['暴击', '超频'],
+    description: '实时解算高机动截击与擦弹战技遥测数据，大幅加速风格评级攀升并提升会心率。',
+    effects: ['战技风格点数获取速率 +35%', '全武器暴击率 +6%（上限 90%）'],
+    apply: (s) => {
+      s.styleGainMult += 0.35;
+      s.critChance = Math.min(0.9, s.critChance + 0.06);
+    },
+  },
+  {
+    id: 'shard_harvester',
+    name: '消弹晶簇捕收器',
+    category: 'ew',
+    rarity: 'ace',
+    maxStacks: 2,
+    icon: 'bolt',
+    badges: ['电子战', '补给'],
+    description: '加装机腹电磁晶簇捕收线圈，放大清弹转化晶簇收益并大幅扩宽全向磁吸半径。',
+    effects: ['消弹晶簇收益 +55%', '战地补给与晶簇吸附半径 +50px'],
+    apply: (s) => {
+      s.cancelShardMult += 0.55;
+      s.supplyMagnetRadius += 50;
+    },
+  },
+  {
+    id: 'apex_accelerator',
+    name: '军工模块直连总线',
+    category: 'ew',
+    rarity: 'ace',
+    maxStacks: 1,
+    icon: 'overclock',
+    badges: ['外挂', '觉醒'],
+    description: '绕过常规航电中继建立直连军工总线，同步抬升特殊外挂出力、超载充能与战功结算。',
+    effects: ['特殊外挂武器伤害 +18%', '超载充能效率 +25%，本局功勋结算 +18%'],
+    apply: (s) => {
+      s.spWeaponDamageBonus += 0.18;
+      s.overdriveChargeMult += 0.25;
+      s.meritMult += 0.18;
     },
   },
 ];

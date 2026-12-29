@@ -1,5 +1,9 @@
 import type {
+  CorridorChoice,
+  CorridorNodeKind,
+  DamageBreakdown,
   DifficultyId,
+  FieldShopOffer,
   FlightLogEntry,
   GameModeState,
   GameModeType,
@@ -7,17 +11,28 @@ import type {
   HudSnapshot,
   IconId,
   JetId,
+  JetMasteryBonus,
   LiveryId,
   MedalDef,
   SaveDataV1,
+  SpWeaponId,
+  StyleRank,
   SynergyDef,
   UpgradeDef,
 } from '../types';
 import { CODEX_ENTRIES } from '../data/codex';
+import { CORRIDOR_SPECS } from '../data/corridors';
 import { getTodayDailyBriefing } from '../data/daily';
 import { HANGAR_UPGRADES, getHangarCost } from '../data/hangar';
 import { JET_ORDER, JET_SPECS, LIVERIES, LIVERY_ORDER, getLiveryKey } from '../data/jets';
 import { MEDALS } from '../data/medals';
+import {
+  JET_MASTERY_THRESHOLDS,
+  STYLE_RANK_CONFIG,
+  getJetMastery,
+  getPilotRank,
+} from '../data/ranks';
+import { SP_WEAPONS, SP_WEAPON_ORDER } from '../data/spWeapons';
 import { SYNERGIES } from '../data/synergies';
 import { THEATERS } from '../data/theaters';
 import { AIRDROP_UPGRADES } from '../data/upgrades';
@@ -98,6 +113,34 @@ const LIVERY_SHORT_NAMES: Record<LiveryId, string> = {
   ace: '王牌',
 };
 
+const CORRIDOR_SHORT_LABELS: Record<CorridorNodeKind, string> = {
+  standard: '常规航道',
+  ace_intercept: '高危王牌',
+  black_market: '黑市空域',
+  tanker_refuel: '空中加油',
+  ecm_storm: '电子风暴',
+  flagship: '旗舰决战',
+};
+
+const CORRIDOR_RISK_META: Record<CorridorChoice['risk'], { label: string; tag: string }> = {
+  low: { label: 'LOW', tag: 'tag-hud' },
+  medium: { label: 'MED', tag: 'tag-ice' },
+  high: { label: 'HIGH', tag: 'tag-amber' },
+  boss: { label: 'BOSS', tag: 'tag-red' },
+};
+
+const DAMAGE_CHANNELS: ReadonlyArray<{
+  key: keyof DamageBreakdown;
+  label: string;
+  color: string;
+}> = [
+  { key: 'cannon', label: '主炮', color: '#56b4e2' },
+  { key: 'missile', label: '导弹', color: '#5ee09b' },
+  { key: 'wingman', label: '僚机', color: '#8ba4ba' },
+  { key: 'synergy', label: '协同', color: '#d9b566' },
+  { key: 'overdrive', label: '超载', color: '#f0a43c' },
+];
+
 export class SkyfangApp {
   private root: HTMLElement;
   private save: SaveDataV1;
@@ -121,6 +164,9 @@ export class SkyfangApp {
   private lastSynergyKey = '';
   private lastAwacsKey = '';
   private lastBossPartsKey = '';
+  private lastStyleRank: StyleRank | null = null;
+  private lastCorridorKey = '';
+  private lastSpCode = '';
 
   // Cleanup listeners
   private unbindFullscreen: (() => void) | null = null;
@@ -131,6 +177,7 @@ export class SkyfangApp {
   // Cached DOM references for zero-churn HUD telemetry updates
   private els!: {
     meritTop: HTMLElement;
+    pilotRankSlot: HTMLElement;
     jetThumb: HTMLImageElement;
     jetCallsign: HTMLElement;
     jetLiveryPill: HTMLElement;
@@ -146,6 +193,7 @@ export class SkyfangApp {
     odTriggerBtn: HTMLButtonElement;
     odTriggerText: HTMLElement;
     lockBox: HTMLElement;
+    spCode: HTMLElement;
     lockVal: HTMLElement;
     flareVal: HTMLElement;
     ciwsVal: HTMLElement;
@@ -159,6 +207,7 @@ export class SkyfangApp {
     modulesList: HTMLElement;
     theaterCode: HTMLElement;
     modeDiffPill: HTMLElement;
+    corridorTag: HTMLElement;
     theaterName: HTMLElement;
     theaterAlt: HTMLElement;
     waveLabel: HTMLElement;
@@ -166,6 +215,11 @@ export class SkyfangApp {
     waveFill: HTMLElement;
     scoreVal: HTMLElement;
     comboVal: HTMLElement;
+    styleBox: HTMLElement;
+    styleRank: HTMLElement;
+    styleLabel: HTMLElement;
+    styleMult: HTMLElement;
+    styleFill: HTMLElement;
     killsVal: HTMLElement;
     grazeVal: HTMLElement;
     meritRunVal: HTMLElement;
@@ -178,6 +232,10 @@ export class SkyfangApp {
     bossPhase: HTMLElement;
     bossHpFill: HTMLElement;
     bossPartsRow: HTMLElement;
+    hvtBanner: HTMLElement;
+    hvtName: HTMLElement;
+    hvtTime: HTMLElement;
+    hvtHpFill: HTMLElement;
     stageFrame: HTMLElement;
     hudShell: HTMLElement;
     fsBtn: HTMLButtonElement;
@@ -272,6 +330,169 @@ export class SkyfangApp {
     this.unbindAssets?.();
     window.clearTimeout(this.toastTimer);
     this.engine.destroy();
+  }
+
+  // =========================================================================
+  // Rank, Mastery, SP Weapon & Damage Breakdown Helpers
+  // =========================================================================
+
+  private renderPilotRankPill(xp: number, compact = false): string {
+    const { current, next, progress } = getPilotRank(xp);
+    const starsHtml = Array.from({ length: current.stars }, () =>
+      renderIcon('star', compact ? 8 : 9, 'rank-star'),
+    ).join('');
+    const barsHtml = Array.from({ length: current.bars }, () => '<i class="rank-bar-seg"></i>').join(
+      '',
+    );
+    const nextHint = next
+      ? `距下一军衔 ${next.code} ${next.title} 还需 ${Math.max(0, next.minXp - Math.floor(xp))} XP (${Math.round(progress * 100)}%)`
+      : '已达成联队最高王牌军衔';
+    return `
+      <span class="pilot-rank-pill${compact ? ' compact' : ''}${current.level >= 7 ? ' ace-tier' : ''}" title="${escapeHtml(`军衔 ${current.code} ${current.title} · 累计 ${Math.floor(xp)} XP · ${nextHint}`)}">
+        <span class="rank-insignia"><span class="rank-stars">${starsHtml}</span><span class="rank-bars">${barsHtml}</span></span>
+        <span class="rank-code">${escapeHtml(current.code)}</span>
+        <span class="rank-title">${escapeHtml(current.title)}</span>
+      </span>
+    `;
+  }
+
+  private getMasteryProgress(mastery: JetMasteryBonus): number {
+    if (mastery.level >= 5) return 1;
+    const prev = JET_MASTERY_THRESHOLDS[mastery.level - 1] ?? 0;
+    const span = Math.max(1, mastery.nextLevelXp - prev);
+    return Math.max(0, Math.min(1, (mastery.xp - prev) / span));
+  }
+
+  private formatMasteryBonusTag(mastery: JetMasteryBonus): string {
+    if (mastery.level >= 5) return '王牌大师';
+    if (mastery.level === 4) return '锁定+1';
+    if (mastery.level === 3) return '极地涂装';
+    if (mastery.level === 2) return '航速+4%';
+    return '列装适应';
+  }
+
+  private formatMasteryTooltip(jetCode: string, mastery: JetMasteryBonus): string {
+    const activeParts: string[] = [];
+    if (mastery.speedBonus > 0) activeParts.push(`航速+${Math.round(mastery.speedBonus * 100)}%`);
+    if (mastery.damageBonus > 0) activeParts.push(`火力+${Math.round(mastery.damageBonus * 100)}%`);
+    if (mastery.extraLocks > 0) activeParts.push(`锁定+${mastery.extraLocks}`);
+    if (mastery.overdriveBonus > 0) {
+      activeParts.push(`超载+${Math.round(mastery.overdriveBonus * 100)}%`);
+    }
+    const activeText = activeParts.length > 0 ? activeParts.join(' · ') : '暂无额外加成（升至 LV.2 解锁航速+4%）';
+    const progressText =
+      mastery.level >= 5 ? `${mastery.xp} XP (MAX)` : `${mastery.xp} / ${mastery.nextLevelXp} XP`;
+    return `${jetCode} 熟练度 LV.${mastery.level} (${mastery.unlockedTitle}) · ${progressText}\n当前生效：${activeText}\n阶梯解锁：LV.2 航速+4% | LV.3 火力+6%/极地涂装 | LV.4 锁定+1 | LV.5 王牌大师`;
+  }
+
+  private renderJetMasteryStrip(jetId: JetId, compact = false): string {
+    const jet = JET_SPECS[jetId];
+    const xp = this.save.jetMasteryXp[jetId] ?? 0;
+    const mastery = getJetMastery(xp);
+    const pct = Math.round(this.getMasteryProgress(mastery) * 100);
+    const bonusTag = this.formatMasteryBonusTag(mastery);
+    const tooltip = this.formatMasteryTooltip(jet.code, mastery);
+    return `
+      <div class="mastery-strip${compact ? ' compact' : ''}${mastery.level >= 5 ? ' maxed' : ''}" title="${escapeHtml(tooltip)}">
+        <span class="mastery-badge">${renderIcon('star', 9)}<span>熟练度 LV.${mastery.level}</span></span>
+        <div class="mastery-bar-track"><div class="mastery-bar-fill" style="width:${pct}%"></div></div>
+        <span class="mastery-bonus-tag">${escapeHtml(bonusTag)}</span>
+      </div>
+    `;
+  }
+
+  private isSpWeaponUnlocked(spId: SpWeaponId): boolean {
+    if (spId === 'aam_std') return true;
+    return this.save.unlockedSpWeapons.includes(spId);
+  }
+
+  private getSelectedSpWeapon(): SpWeaponId {
+    const saved = this.save.selectedSpWeapon;
+    if (saved && SP_WEAPONS[saved] && this.isSpWeaponUnlocked(saved)) {
+      return saved;
+    }
+    return 'aam_std';
+  }
+
+  private handleSpWeaponSelect(spId: SpWeaponId): boolean {
+    audio.unlock();
+    const spec = SP_WEAPONS[spId];
+    if (!spec) return false;
+    if (this.isSpWeaponUnlocked(spId)) {
+      this.save.selectedSpWeapon = spId;
+      persistSave(this.save);
+      this.engine.syncSave(this.save);
+      audio.playUiClick();
+      this.syncJetBlueprintPreview();
+      return true;
+    }
+    if (this.save.merit < spec.unlockCost) {
+      this.showToast(
+        `功勋不足：解锁「${spec.code} ${spec.name}」需 ${spec.unlockCost} 功勋（当前 ${this.save.merit}）`,
+      );
+      return false;
+    }
+    this.save.merit -= spec.unlockCost;
+    if (!this.save.unlockedSpWeapons.includes(spId)) {
+      this.save.unlockedSpWeapons.push(spId);
+    }
+    this.save.selectedSpWeapon = spId;
+    persistSave(this.save);
+    this.engine.syncSave(this.save);
+    audio.playUpgradeConfirm();
+    this.syncSidebarSummary();
+    this.syncJetBlueprintPreview();
+    this.showToast(`已解锁并挂载外挂武器：${spec.code} ${spec.name}`, true);
+    return true;
+  }
+
+  private renderDamageBreakdownBar(breakdown?: DamageBreakdown, compact = false): string {
+    if (!breakdown) return '';
+    const total =
+      breakdown.cannon +
+      breakdown.missile +
+      breakdown.wingman +
+      breakdown.synergy +
+      breakdown.overdrive;
+    if (total <= 0) return '';
+
+    const items = DAMAGE_CHANNELS.map((ch) => {
+      const value = Math.max(0, breakdown[ch.key] ?? 0);
+      const rawPct = (value / total) * 100;
+      const pctText = rawPct > 0 && rawPct < 1 ? '<1%' : `${Math.round(rawPct)}%`;
+      return { ...ch, value, rawPct, pctText };
+    });
+
+    const segsHtml = items
+      .filter((it) => it.value > 0)
+      .map(
+        (it) =>
+          `<span class="dmg-bar-seg" style="width:${Math.max(1.5, it.rawPct).toFixed(2)}%;background:${it.color};" title="${escapeHtml(`${it.label}: ${it.value.toLocaleString()} (${it.pctText})`)}"></span>`,
+      )
+      .join('');
+
+    const legendHtml = items
+      .map(
+        (it) => `
+          <span class="dmg-legend-item${it.value === 0 ? ' zero' : ''}" title="${escapeHtml(`${it.label}: ${it.value.toLocaleString()} 伤害`)}">
+            <i class="dmg-dot" style="background:${it.color};"></i>
+            <span>${it.label}</span>
+            <strong class="num-val">${it.pctText}</strong>
+          </span>
+        `,
+      )
+      .join('');
+
+    return `
+      <div class="dmg-breakdown-box${compact ? ' compact' : ''}">
+        <div class="dmg-breakdown-head">
+          <span>${renderIcon('cannon', 11)} 本局火力输出构成</span>
+          <span class="dmg-total-val">总输出 ${total.toLocaleString()}</span>
+        </div>
+        <div class="dmg-bar-track">${segsHtml}</div>
+        <div class="dmg-legend-row">${legendHtml}</div>
+      </div>
+    `;
   }
 
   // =========================================================================
@@ -370,6 +591,8 @@ export class SkyfangApp {
             <span class="panel-sub" id="hud-merit-top">MERIT ${this.save.merit}</span>
           </div>
 
+          <div class="pilot-rank-strip" id="hud-pilot-rank-slot"></div>
+
           <div class="jet-blueprint-card">
             <div class="jet-blueprint-thumb">
               <img id="hud-jet-thumb" alt="当前座机预览" />
@@ -414,7 +637,7 @@ export class SkyfangApp {
 
           <div class="sys-grid">
             <div class="sys-box" id="hud-lock-box">
-              <span class="k">${renderIcon('radar', 11)} LOCK 多目标锁定</span>
+              <span class="k">${renderIcon('radar', 11)} LOCK <span class="sp-code-chip" id="hud-sp-code">4AAM</span></span>
               <span class="v green" id="hud-lock-val">0 / 6</span>
             </div>
             <div class="sys-box">
@@ -526,6 +749,19 @@ export class SkyfangApp {
               <div class="boss-parts-row" id="boss-parts-row"></div>
             </div>
 
+            <!-- HVT Timed Bounty Strip -->
+            <div class="hvt-hud-banner hidden" id="hvt-hud-banner">
+              <div class="hvt-hud-row">
+                <span class="hvt-hud-left">
+                  ${renderIcon('crosshair', 11)}
+                  <span class="tac-tag tag-amber">HVT 悬赏拦截</span>
+                  <span class="hvt-hud-name" id="hvt-hud-name">绯刃</span>
+                </span>
+                <span class="hvt-hud-time" id="hvt-hud-time">12.0s</span>
+              </div>
+              <div class="hvt-hp-track"><div class="hvt-hp-fill" id="hvt-hp-fill" style="width:100%"></div></div>
+            </div>
+
             <!-- Mobile Bottom-Right Touch Action Pad -->
             <div class="mobile-action-pad hidden" id="mobile-action-pad">
               <button type="button" class="touch-mfd-btn overdrive hidden" id="btn-mobile-od">
@@ -575,7 +811,10 @@ export class SkyfangApp {
               </span>
             </div>
             <div class="theater-name-line">
-              <span class="theater-name" id="hud-theater-name">远洋航母截击</span>
+              <span class="theater-name-wrap">
+                <span class="theater-name" id="hud-theater-name">远洋航母截击</span>
+                <span class="corridor-micro-tag hidden" id="hud-corridor-tag">常规航道</span>
+              </span>
               <span class="theater-alt" id="hud-theater-alt">FL240 · 7,300m</span>
             </div>
             <div class="meter-row">
@@ -588,11 +827,25 @@ export class SkyfangApp {
           </div>
 
           <div class="score-hero reticle-frame">
-            <div>
-              <div class="lbl">TACTICAL SCORE</div>
-              <div class="num" id="hud-score-val">0</div>
+            <div class="score-hero-top">
+              <div class="score-hero-left">
+                <div class="lbl">TACTICAL SCORE</div>
+                <div class="score-num-row">
+                  <div class="num" id="hud-score-val">0</div>
+                  <div class="combo-pill" id="hud-combo-val">0 HIT</div>
+                </div>
+              </div>
+              <div class="style-meter-box" id="hud-style-box" style="--style-color:#7c93ad;">
+                <div class="style-rank-stamp" id="hud-style-rank">D</div>
+                <div class="style-meta-col">
+                  <span class="style-mult" id="hud-style-mult">×1.00</span>
+                  <span class="style-label" id="hud-style-label">巡航接敌</span>
+                </div>
+              </div>
             </div>
-            <div class="combo-pill" id="hud-combo-val">0 HIT</div>
+            <div class="style-decay-track">
+              <div class="style-decay-fill" id="hud-style-fill" style="width:0%;background:#7c93ad;"></div>
+            </div>
           </div>
 
           <div class="telemetry-tri">
@@ -653,7 +906,7 @@ export class SkyfangApp {
           </div>
 
           <div class="panel-footer">
-            <span>SKYFANG ACE v1.0</span>
+            <span>SKYFANG ACE v2.0</span>
             <span>TACTICAL AIR SUPERIORITY</span>
           </div>
         </aside>
@@ -676,6 +929,7 @@ export class SkyfangApp {
     const q = <T extends HTMLElement>(sel: string) => this.root.querySelector<T>(sel)!;
     this.els = {
       meritTop: q('#hud-merit-top'),
+      pilotRankSlot: q('#hud-pilot-rank-slot'),
       jetThumb: q<HTMLImageElement>('#hud-jet-thumb'),
       jetCallsign: q('#hud-jet-callsign'),
       jetLiveryPill: q('#hud-jet-livery'),
@@ -691,6 +945,7 @@ export class SkyfangApp {
       odTriggerBtn: q<HTMLButtonElement>('#btn-hud-od-trigger'),
       odTriggerText: q('#hud-od-trigger-text'),
       lockBox: q('#hud-lock-box'),
+      spCode: q('#hud-sp-code'),
       lockVal: q('#hud-lock-val'),
       flareVal: q('#hud-flare-val'),
       ciwsVal: q('#hud-ciws-val'),
@@ -704,6 +959,7 @@ export class SkyfangApp {
       modulesList: q('#hud-modules-list'),
       theaterCode: q('#hud-theater-code'),
       modeDiffPill: q('#hud-mode-diff'),
+      corridorTag: q('#hud-corridor-tag'),
       theaterName: q('#hud-theater-name'),
       theaterAlt: q('#hud-theater-alt'),
       waveLabel: q('#hud-wave-label'),
@@ -711,6 +967,11 @@ export class SkyfangApp {
       waveFill: q('#hud-wave-fill'),
       scoreVal: q('#hud-score-val'),
       comboVal: q('#hud-combo-val'),
+      styleBox: q('#hud-style-box'),
+      styleRank: q('#hud-style-rank'),
+      styleLabel: q('#hud-style-label'),
+      styleMult: q('#hud-style-mult'),
+      styleFill: q('#hud-style-fill'),
       killsVal: q('#hud-kills-val'),
       grazeVal: q('#hud-graze-val'),
       meritRunVal: q('#hud-merit-run'),
@@ -723,6 +984,10 @@ export class SkyfangApp {
       bossPhase: q('#boss-hud-phase'),
       bossHpFill: q('#boss-hp-fill'),
       bossPartsRow: q('#boss-parts-row'),
+      hvtBanner: q('#hvt-hud-banner'),
+      hvtName: q('#hvt-hud-name'),
+      hvtTime: q('#hvt-hud-time'),
+      hvtHpFill: q('#hvt-hp-fill'),
       stageFrame: q('.stage-frame'),
       hudShell: q('.hud-shell'),
       fsBtn: q<HTMLButtonElement>('#btn-fullscreen'),
@@ -914,12 +1179,29 @@ export class SkyfangApp {
   }
 
   private syncSidebarSummary(): void {
-    const meritRun = this.latestHud?.mode === 'playing' || this.latestHud?.mode === 'paused' || this.latestHud?.mode === 'airdrop'
-      ? this.latestHud.meritRun
-      : 0;
+    const meritRun =
+      this.latestHud?.mode === 'playing' ||
+      this.latestHud?.mode === 'paused' ||
+      this.latestHud?.mode === 'airdrop'
+        ? this.latestHud.meritRun
+        : 0;
     this.els.meritTop.textContent = `MERIT ${this.save.merit + meritRun}`;
     this.els.navMedalsSub.textContent = `${this.save.unlockedMedals.length}/${MEDALS.length}`;
     this.els.modeDiffPill.textContent = `${MODE_META[this.save.gameMode].short} · ${DIFF_META[this.save.difficulty].short}`;
+
+    const rankInfo = getPilotRank(this.save.pilotXp);
+    const pct = Math.round(rankInfo.progress * 100);
+    const xpLabel = rankInfo.next ? `${Math.floor(this.save.pilotXp)}/${rankInfo.next.minXp}` : 'MAX';
+    this.els.pilotRankSlot.innerHTML = `
+      <span class="pilot-rank-strip-left">
+        <span class="pilot-rank-k">RANK</span>
+        ${this.renderPilotRankPill(this.save.pilotXp, true)}
+      </span>
+      <span class="pilot-rank-xp-wrap" title="军衔经验进度 ${pct}%">
+        <span class="pilot-rank-track"><span class="pilot-rank-fill" style="width:${pct}%"></span></span>
+        <span class="pilot-rank-xp-val">${xpLabel}</span>
+      </span>
+    `;
   }
 
   private syncJetBlueprintPreview(): void {
@@ -930,8 +1212,13 @@ export class SkyfangApp {
         this.latestHud.mode === 'airdrop');
     const jetId = inRun ? this.latestHud!.jetId : this.previewJetId;
     const livery = inRun ? this.latestHud!.livery : this.getSelectedLivery(jetId);
+    const spId: SpWeaponId =
+      inRun && this.latestHud!.spWeaponId && SP_WEAPONS[this.latestHud!.spWeaponId]
+        ? this.latestHud!.spWeaponId
+        : this.getSelectedSpWeapon();
     const jet = JET_SPECS[jetId];
     const liverySpec = LIVERIES[livery];
+    const spSpec = SP_WEAPONS[spId];
 
     this.els.jetThumb.src = assetManager.getJetPreviewDataUrl(jetId, livery);
     this.els.jetCallsign.textContent = jet.callsign;
@@ -941,10 +1228,18 @@ export class SkyfangApp {
     this.els.jetRole.textContent = jet.role;
     this.els.odName.textContent = jet.overdriveName;
 
+    if (this.lastSpCode !== spSpec.code) {
+      this.lastSpCode = spSpec.code;
+      this.els.spCode.textContent = spSpec.code;
+      this.els.spCode.title = `${spSpec.code} ${spSpec.name} · ${spSpec.role}`;
+    }
+
     if (!inRun) {
+      const mastery = getJetMastery(this.save.jetMasteryXp[jetId] ?? 0);
       const previewHull = jet.baseHull + this.save.hangar.armor * 18;
       const previewShield = jet.baseShield + this.save.hangar.shield * 16;
-      const previewLocks = Math.min(12, jet.maxLocks + this.save.hangar.radar);
+      const baseLocks = Math.min(12, jet.maxLocks + this.save.hangar.radar + mastery.extraLocks);
+      const previewLocks = Math.max(1, Math.min(14, Math.round(baseLocks * spSpec.lockCapMult)));
       this.els.shieldVal.textContent = `${previewShield} / ${previewShield}`;
       this.els.shieldFill.style.width = '100%';
       this.els.hullVal.textContent = `${previewHull} / ${previewHull}`;
@@ -1045,8 +1340,11 @@ export class SkyfangApp {
       }
     }
 
-    // Equipped Modules List (diff-gated)
-    const modKey = snap.equippedUpgrades.map((m) => `${m.id}:${m.count}`).join('|');
+    // Equipped Modules List (diff-gated, highlight Lv.3 Apex Awakened modules)
+    const apexSet = new Set<string>(snap.apexUpgrades ?? []);
+    const modKey = snap.equippedUpgrades
+      .map((m) => `${m.id}:${m.count}:${m.apex || apexSet.has(m.id) ? 1 : 0}`)
+      .join('|');
     if (modKey !== this.lastModulesKey) {
       this.lastModulesKey = modKey;
       this.els.modulesCount.textContent = `${snap.equippedUpgrades.length} 项`;
@@ -1055,10 +1353,16 @@ export class SkyfangApp {
           '<div class="empty-hint">每波击破敌群后接收战术空投模块，双模块组合可触发联队协同协议。</div>';
       } else {
         this.els.modulesList.innerHTML = snap.equippedUpgrades
-          .map(
-            (m) =>
-              `<span class="mod-chip ${m.rarity}">${renderIcon(m.icon, 11)}<span>${escapeHtml(m.name)}</span><span class="mod-cnt">×${m.count}</span></span>`,
-          )
+          .map((m) => {
+            const isApex = Boolean(m.apex || apexSet.has(m.id));
+            const def = UPGRADE_MAP.get(m.id);
+            const titleAttr = isApex && def?.apexName
+              ? ` title="${escapeHtml(`满阶觉醒: ${def.apexName} · ${def.apexDesc ?? ''}`)}"`
+              : '';
+            return `<span class="mod-chip ${m.rarity}${isApex ? ' is-apex' : ''}"${titleAttr}>${
+              isApex ? renderIcon('star', 10, 'apex-star-ico') : renderIcon(m.icon, 11)
+            }<span>${escapeHtml(m.name)}</span><span class="mod-cnt">×${m.count}</span></span>`;
+          })
           .join('');
       }
     }
@@ -1077,9 +1381,48 @@ export class SkyfangApp {
     this.els.waveFill.style.width = `${Math.round(snap.waveProgress * 100)}%`;
     this.els.timeVal.textContent = formatDuration(snap.durationSec);
 
+    // Active Corridor micro-tag in Right MFD Theater header during combat
+    const corridorKind: CorridorNodeKind =
+      snap.corridorKind && CORRIDOR_SPECS[snap.corridorKind] ? snap.corridorKind : 'standard';
+    const corridorKey = `${activeRun ? 1 : 0}:${corridorKind}`;
+    if (corridorKey !== this.lastCorridorKey) {
+      this.lastCorridorKey = corridorKey;
+      if (activeRun) {
+        const cSpec = CORRIDOR_SPECS[corridorKind];
+        this.els.corridorTag.textContent = CORRIDOR_SHORT_LABELS[corridorKind];
+        this.els.corridorTag.className = `corridor-micro-tag risk-${cSpec.risk}`;
+        this.els.corridorTag.title = `${cSpec.name} · ${cSpec.summary}`;
+      } else {
+        this.els.corridorTag.className = 'corridor-micro-tag hidden';
+      }
+    }
+
+    // Tactical Score & Live Style Rank MFD Meter
     this.els.scoreVal.textContent = snap.score.toLocaleString();
     this.els.comboVal.textContent = `${snap.combo} HIT`;
     this.els.comboVal.className = `combo-pill${snap.combo >= 50 ? ' ace' : snap.combo >= 20 ? ' hot' : ''}`;
+
+    const styleRank: StyleRank =
+      snap.styleRank && STYLE_RANK_CONFIG[snap.styleRank] ? snap.styleRank : 'D';
+    const styleCfg = STYLE_RANK_CONFIG[styleRank];
+    const styleMult =
+      typeof snap.styleMult === 'number' && Number.isFinite(snap.styleMult)
+        ? snap.styleMult
+        : styleCfg.scoreMult;
+    const styleProg =
+      typeof snap.styleProgress === 'number' && Number.isFinite(snap.styleProgress)
+        ? Math.max(0, Math.min(1, snap.styleProgress))
+        : 0;
+    if (this.lastStyleRank !== styleRank) {
+      this.lastStyleRank = styleRank;
+      this.els.styleBox.style.setProperty('--style-color', styleCfg.color);
+      this.els.styleRank.textContent = styleRank;
+      this.els.styleLabel.textContent = styleCfg.label;
+      this.els.styleFill.style.background = styleCfg.color;
+    }
+    this.els.styleMult.textContent = `×${styleMult.toFixed(2)}`;
+    this.els.styleFill.style.width = `${Math.round(styleProg * 100)}%`;
+
     this.els.killsVal.textContent = `${snap.kills}`;
     this.els.grazeVal.textContent = `${snap.grazeCount}`;
     this.els.meritRunVal.textContent = `+${snap.meritRun}`;
@@ -1129,6 +1472,19 @@ export class SkyfangApp {
       }
     } else {
       this.els.bossBanner.classList.add('hidden');
+    }
+
+    // HVT Timed Bounty Strip (below Boss Banner or top of stage)
+    if (snap.hvtActive && snap.mode === 'playing') {
+      this.els.hvtBanner.classList.remove('hidden');
+      this.els.hvtBanner.classList.toggle('below-boss', snap.bossActive);
+      this.els.hvtName.textContent = snap.hvtName || '敌方王牌目标';
+      const tLeft = Math.max(0, snap.hvtTimeLeft ?? 0);
+      this.els.hvtTime.textContent = `${tLeft.toFixed(1)}s`;
+      this.els.hvtTime.classList.toggle('urgent', tLeft <= 4.0);
+      this.els.hvtHpFill.style.width = `${Math.max(0, Math.min(100, Math.round((snap.hvtHpRatio ?? 0) * 100)))}%`;
+    } else {
+      this.els.hvtBanner.classList.add('hidden');
     }
 
     // Decouple Title vs Combat Sidebars & Top Stage Controls
@@ -1199,7 +1555,31 @@ export class SkyfangApp {
     const jet = JET_SPECS[jetId];
     const jetUnlocked = this.save.unlockedJets.includes(jetId);
     const activeLivery = this.getSelectedLivery(jetId);
+    const activeSpId = this.getSelectedSpWeapon();
+    const activeSpSpec = SP_WEAPONS[activeSpId];
     const previewUrl = assetManager.getJetPreviewDataUrl(jetId, activeLivery);
+    const pilotRankPillHtml = this.renderPilotRankPill(this.save.pilotXp, true);
+    const jetMasteryHtml = this.renderJetMasteryStrip(jetId, true);
+
+    const spPillsHtml = SP_WEAPON_ORDER.map((spId) => {
+      const spec = SP_WEAPONS[spId];
+      const unlocked = this.isSpWeaponUnlocked(spId);
+      const isCur = activeSpId === spId;
+      const tip = unlocked
+        ? `${spec.code} ${spec.name} · ${spec.role}\n${spec.summary}`
+        : `${spec.code} ${spec.name}（需 ${spec.unlockCost} 功勋解锁）· ${spec.role}\n${spec.summary}`;
+      return `
+        <button
+          type="button"
+          class="sp-pill ${isCur ? 'active' : ''} ${unlocked ? '' : 'locked'}"
+          data-title-sp="${spId}"
+          title="${escapeHtml(tip)}"
+        >
+          <span class="sp-pill-code">${spec.code}</span>
+          ${unlocked ? '' : `<span class="sp-pill-cost">${renderIcon('lock', 8)}${spec.unlockCost}</span>`}
+        </button>
+      `;
+    }).join('');
 
     const modeTabsHtml = (['campaign', 'endless', 'boss_rush', 'daily'] as GameModeType[])
       .map((mode) => {
@@ -1353,7 +1733,10 @@ export class SkyfangApp {
         <div class="title-top-block">
           <div class="title-brand">
             <div class="title-brand-text">
-              <div class="title-kicker">SKY-TAC // 联合防空拦截指挥部</div>
+              <div class="title-kicker-row">
+                <span class="title-kicker">SKY-TAC // 联合防空拦截指挥部</span>
+                ${pilotRankPillHtml}
+              </div>
               <h1>苍穹截击 · SKYFANG ACE</h1>
             </div>
           </div>
@@ -1376,9 +1759,12 @@ export class SkyfangApp {
                 <img src="${previewUrl}" alt="${escapeHtml(jet.name)}" />
               </div>
               <div class="dossier-id">
-                <div class="dossier-callsign">${escapeHtml(jet.callsign)} · ${escapeHtml(jet.squadron)}</div>
+                <div class="dossier-callsign-row">
+                  <span class="dossier-callsign">${escapeHtml(jet.callsign)} · ${escapeHtml(jet.squadron)}</span>
+                </div>
                 <div class="dossier-title">${jet.code} ${escapeHtml(jet.name)}</div>
                 <div class="dossier-role">${escapeHtml(jet.role)}</div>
+                ${jetMasteryHtml}
                 <div class="livery-row">${liveryPillsHtml}</div>
               </div>
             </div>
@@ -1404,6 +1790,14 @@ export class SkyfangApp {
                 <div class="stat-mini-track"><div class="stat-mini-fill" style="width:${jet.stats.survival}%"></div></div>
                 <span class="stat-mini-val">${jet.stats.survival}</span>
               </div>
+            </div>
+
+            <div class="sp-hardpoint-strip">
+              <div class="sp-strip-head">
+                <span class="sp-strip-k">${renderIcon(activeSpSpec.icon, 11)} SP HARDPOINT · ${activeSpSpec.code} ${escapeHtml(activeSpSpec.shortName)}</span>
+                <span class="sp-strip-role">${escapeHtml(activeSpSpec.role)}</span>
+              </div>
+              <div class="sp-pill-grid">${spPillsHtml}</div>
             </div>
 
             <div class="overdrive-dossier-box">
@@ -1492,6 +1886,16 @@ export class SkyfangApp {
       });
     });
 
+    // Bind SP Hardpoint pills
+    this.els.stageOverlay.querySelectorAll<HTMLButtonElement>('[data-title-sp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const spId = btn.dataset.titleSp as SpWeaponId;
+        if (this.handleSpWeaponSelect(spId)) {
+          this.renderTitleOverlay();
+        }
+      });
+    });
+
     // Bind primary Sortie CTA or Unlock CTA
     this.els.stageOverlay.querySelector('#btn-sortie')?.addEventListener('click', () => {
       audio.unlock();
@@ -1523,14 +1927,18 @@ export class SkyfangApp {
     this.clearToast();
     const jetId = this.save.selectedJet;
     const livery = this.getSelectedLivery(jetId);
+    const spWeaponId = this.getSelectedSpWeapon();
     this.previewJetId = jetId;
     this.lastModulesKey = '';
     this.lastSynergyKey = '';
     this.lastBossPartsKey = '';
+    this.lastStyleRank = null;
+    this.lastCorridorKey = '';
     this.engine.startNewSortie(jetId, this.save, {
       gameMode: this.save.gameMode,
       difficulty: this.save.difficulty,
       livery,
+      spWeaponId,
     });
   }
 
@@ -1581,21 +1989,41 @@ export class SkyfangApp {
     this.els.mTopHud.classList.add('hidden');
 
     const ownedSet = new Set<string>(payload.ownedIds);
+    const ownedCounts = payload.ownedCounts ?? {};
     const packStep = Math.max(1, Math.min(4, 5 - (payload.packRemaining ?? 1)));
     const kickerText = payload.isBossRushPack
       ? `BOSS RUSH 初始挂载 ${packStep}/4`
-      : 'TACTICAL AIRDROP // 战术空投整备';
+      : payload.isBlackMarket
+        ? 'BLACK MARKET // 走私黑市军火商空投'
+        : 'TACTICAL AIRDROP // 战术空投整备';
     const headingText = payload.isBossRushPack
       ? '配置 BOSS 攻坚初始武装模块'
-      : '选择 1 项战机战术空投改装';
+      : payload.isBlackMarket
+        ? '接收黑市违禁改装或战术组件'
+        : '选择 1 项战机战术空投改装';
 
     const gridColsClass = payload.choices.length >= 5 ? 'cols-2' : 'cols-1';
 
     const cardsHtml = payload.choices
       .map((u, idx) => {
+        const curStack = ownedCounts[u.id] ?? 0;
+        const willAwakenApex = Boolean(u.apexName && u.maxStacks > 0 && curStack === u.maxStacks - 1);
+        const stackTagHtml =
+          u.maxStacks > 0 && curStack > 0
+            ? `<span class="stack-progress-tag${willAwakenApex ? ' apex-next' : ''}">LV.${curStack}→${curStack + 1}</span>`
+            : '';
+
         const synMatch = this.findCompletableSynergy(u.id, ownedSet, payload.activeSynergies);
         const synHint = !synMatch ? this.findSynergyHint(u.id, payload.activeSynergies) : null;
         const rarityText = RARITY_LABELS[u.rarity];
+        const apexCalloutHtml = willAwakenApex
+          ? `
+            <div class="apex-callout">
+              <div class="apex-callout-head">${renderIcon('star', 11)}<span>满阶觉醒: ${escapeHtml(u.apexName!)}</span></div>
+              ${u.apexDesc ? `<div class="apex-callout-desc">${renderRichCopy(u.apexDesc)}</div>` : ''}
+            </div>
+          `
+          : '';
         const synCalloutHtml = synMatch
           ? `<div class="synergy-callout">${renderIcon('synergy', 12)}<span>可立即激活协同: ${escapeHtml(synMatch.name)}</span></div>`
           : synHint
@@ -1604,7 +2032,7 @@ export class SkyfangApp {
         return `
           <button
             type="button"
-            class="airdrop-card ${u.rarity} ${synMatch ? 'has-synergy' : ''}"
+            class="airdrop-card ${u.rarity} ${synMatch ? 'has-synergy' : ''} ${willAwakenApex ? 'has-apex' : ''}"
             data-pick="${idx}"
           >
             <div class="airdrop-top-row">
@@ -1612,11 +2040,12 @@ export class SkyfangApp {
               <div class="airdrop-icon-badge ${u.rarity}">${renderIcon(u.icon, 18)}</div>
               <div class="airdrop-title-wrap">
                 <div class="airdrop-title-line">
-                  <h4><span>${escapeHtml(u.name)}</span></h4>
+                  <h4><span>${escapeHtml(u.name)}</span>${stackTagHtml}</h4>
                   <span class="rarity-stamp ${u.rarity}">${rarityText}</span>
                 </div>
               </div>
             </div>
+            ${apexCalloutHtml}
             ${synCalloutHtml}
             <div class="airdrop-body">
               ${renderEffectList(u.effects, true)}
@@ -1625,6 +2054,89 @@ export class SkyfangApp {
         `;
       })
       .join('');
+
+    const shopOffers = payload.shopOffers ?? [];
+    const fieldShopHtml =
+      !payload.isBossRushPack && shopOffers.length > 0
+        ? `
+          <div class="field-shop-strip${payload.isBlackMarket ? ' black-market' : ''}">
+            <div class="intermission-strip-head">
+              <span class="intermission-strip-title">
+                ${renderIcon('shop', 11)}
+                <span>战地功勋采购</span>
+                ${payload.isBlackMarket ? '<span class="tac-tag tag-red">黑市折扣</span>' : ''}
+              </span>
+              <span class="field-shop-merit">本局功勋 <strong class="num-hl">${payload.runMerit}</strong></span>
+            </div>
+            <div class="field-shop-grid">
+              ${shopOffers
+                .map((offer) => {
+                  const disabled = offer.purchased || payload.runMerit < offer.cost;
+                  return `
+                    <button
+                      type="button"
+                      class="field-shop-btn${offer.purchased ? ' purchased' : ''}"
+                      data-shop-offer="${offer.id}"
+                      title="${escapeHtml(offer.desc)}"
+                      ${disabled ? 'disabled' : ''}
+                    >
+                      <span class="shop-btn-top">
+                        ${renderIcon(offer.icon, 12)}
+                        <span class="shop-btn-name">${escapeHtml(offer.name)}</span>
+                      </span>
+                      <span class="shop-btn-cost">${offer.purchased ? '已购' : `${offer.cost} 功勋`}</span>
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>
+          </div>
+        `
+        : '';
+
+    const corridorChoices = payload.corridorChoices ?? [];
+    const activeCorridorId: CorridorNodeKind | undefined =
+      payload.selectedCorridorId ?? corridorChoices[0]?.id;
+    const corridorSelectorHtml =
+      !payload.isBossRushPack && corridorChoices.length > 0
+        ? `
+          <div class="corridor-strip">
+            <div class="intermission-strip-head">
+              <span class="intermission-strip-title">${renderIcon('route', 11)}<span>选择下一航段战术路线</span></span>
+              <span class="corridor-hint">选定路线后点击上方模块升空</span>
+            </div>
+            <div class="corridor-grid${corridorChoices.length === 1 ? ' single' : ''}">
+              ${corridorChoices
+                .map((c) => {
+                  const isSel = activeCorridorId === c.id;
+                  const riskMeta = CORRIDOR_RISK_META[c.risk];
+                  const tooltip = `${c.name} (${c.code})\n${c.summary}\n收益：${c.rewards.join('；')}\n威胁：${c.hazards.join('；')}`;
+                  return `
+                    <button
+                      type="button"
+                      class="corridor-card risk-${c.risk}${isSel ? ' selected' : ''}"
+                      data-corridor="${c.id}"
+                      title="${escapeHtml(tooltip)}"
+                    >
+                      <div class="corridor-card-head">
+                        <span class="corridor-card-name">${renderIcon(c.icon, 12)}<span>${escapeHtml(c.name)}</span></span>
+                        <span class="corridor-card-tags">
+                          <span class="tac-tag ${riskMeta.tag}">${riskMeta.label}</span>
+                          ${isSel ? '<span class="corridor-sel-dot">已选</span>' : ''}
+                        </span>
+                      </div>
+                      <div class="corridor-bullets">
+                        <span class="corridor-reward">+ ${escapeHtml(c.rewards[0] ?? c.tag)}</span>
+                        <span class="corridor-hazard">! ${escapeHtml(c.hazards[0] ?? '')}</span>
+                      </div>
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>
+          </div>
+        `
+        : '';
 
     const fallbackHtml = payload.isBossRushPack
       ? ''
@@ -1637,14 +2149,16 @@ export class SkyfangApp {
 
     this.els.stageOverlay.innerHTML = `
       <div class="airdrop-shell">
-        <div class="airdrop-wrap">
+        <div class="airdrop-wrap${payload.isBlackMarket ? ' is-blackmarket' : ''}">
           <div class="airdrop-header">
-            <div class="title-kicker">${escapeHtml(kickerText)}</div>
+            <div class="title-kicker${payload.isBlackMarket ? ' bm-kicker' : ''}">${escapeHtml(kickerText)}</div>
             <h2>${headingText}</h2>
             <p>${escapeHtml(payload.waveLabel)} · 点击卡片或按数字键 <strong class="num-hl">1 ~ ${payload.choices.length}</strong> 快速挂载。</p>
           </div>
 
           <div class="airdrop-grid ${gridColsClass}">${cardsHtml}</div>
+          ${fieldShopHtml}
+          ${corridorSelectorHtml}
 
           <div class="airdrop-footer">
             <button type="button" class="btn btn-primary" id="btn-airdrop-reroll" ${
@@ -1665,6 +2179,38 @@ export class SkyfangApp {
         audio.unlock();
         audio.playUiClick();
         this.engine.pickAirdropUpgrade(Number(btn.dataset.pick));
+      });
+    });
+
+    this.els.stageOverlay.querySelectorAll<HTMLButtonElement>('[data-shop-offer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        audio.unlock();
+        audio.playUiClick();
+        const offerId = btn.dataset.shopOffer as FieldShopOffer['id'];
+        this.engine.buyFieldShopOffer(offerId);
+      });
+    });
+
+    this.els.stageOverlay.querySelectorAll<HTMLButtonElement>('[data-corridor]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        audio.unlock();
+        audio.playUiClick();
+        const kind = btn.dataset.corridor as CorridorNodeKind;
+        this.engine.selectNextCorridor(kind);
+        this.els.stageOverlay.querySelectorAll<HTMLButtonElement>('[data-corridor]').forEach((el) => {
+          const matched = el.dataset.corridor === kind;
+          el.classList.toggle('selected', matched);
+          const tagsWrap = el.querySelector('.corridor-card-tags');
+          const existingDot = tagsWrap?.querySelector('.corridor-sel-dot');
+          if (matched && tagsWrap && !existingDot) {
+            const dot = document.createElement('span');
+            dot.className = 'corridor-sel-dot';
+            dot.textContent = '已选';
+            tagsWrap.appendChild(dot);
+          } else if (!matched && existingDot) {
+            existingDot.remove();
+          }
+        });
       });
     });
 
@@ -1811,7 +2357,15 @@ export class SkyfangApp {
   }
 
   private renderDebriefOverlay(payload: RunFinishPayload): void {
-    const { log, clearedCampaign, unlockedMedals } = payload;
+    const {
+      log,
+      clearedCampaign,
+      unlockedMedals,
+      pilotXpEarned,
+      jetMasteryXpEarned,
+      masteryLeveledUp,
+      rankLeveledUp,
+    } = payload;
     this.lastRenderedMode = clearedCampaign ? 'campaign_clear' : 'gameover';
     this.els.stageOverlay.classList.remove('hidden', 'is-title');
     this.els.hudShell.classList.remove('in-combat');
@@ -1822,6 +2376,12 @@ export class SkyfangApp {
     const mode: GameModeType = log.gameMode ?? (log.endlessMode ? 'endless' : 'campaign');
     const diff: DifficultyId = log.difficulty ?? 'standard';
     const livery: LiveryId = log.livery ?? 'standard';
+    const spWeaponId: SpWeaponId =
+      log.spWeaponId && SP_WEAPONS[log.spWeaponId] ? log.spWeaponId : 'aam_std';
+    const spSpec = SP_WEAPONS[spWeaponId];
+    const peakStyle: StyleRank =
+      log.maxStyleRank && STYLE_RANK_CONFIG[log.maxStyleRank] ? log.maxStyleRank : 'D';
+    const peakStyleCfg = STYLE_RANK_CONFIG[peakStyle];
     const canContinueEndless = clearedCampaign && mode === 'campaign' && !log.endlessMode;
 
     const heading = clearedCampaign
@@ -1881,21 +2441,61 @@ export class SkyfangApp {
       log.upgrades.length === 0
         ? '<span class="empty-hint">原厂标准挂载</span>'
         : log.upgrades
-            .map(
-              (u) =>
-                `<span class="mod-chip ${u.rarity}">${renderIcon(u.icon, 11)}<span>${escapeHtml(u.name)}</span><span class="mod-cnt">×${u.count}</span></span>`,
-            )
+            .map((u) => {
+              const isApex = Boolean(u.apex);
+              return `<span class="mod-chip ${u.rarity}${isApex ? ' is-apex' : ''}">${
+                isApex ? renderIcon('star', 10, 'apex-star-ico') : renderIcon(u.icon, 11)
+              }<span>${escapeHtml(u.name)}</span><span class="mod-cnt">×${u.count}</span></span>`;
+            })
             .join('');
+
+    const damageChartHtml = this.renderDamageBreakdownBar(log.damageBreakdown, false);
+
+    const rankInfo = getPilotRank(this.save.pilotXp);
+    const rankPct = Math.round(rankInfo.progress * 100);
+    const mastery = getJetMastery(this.save.jetMasteryXp[log.jetId] ?? 0);
+    const masteryPct = Math.round(this.getMasteryProgress(mastery) * 100);
+    const jetCode = JET_SPECS[log.jetId]?.code ?? log.jetId.toUpperCase();
+
+    const xpSectionHtml = `
+      <div class="debrief-xp-grid">
+        <div class="debrief-xp-card${rankLeveledUp ? ' leveled-up' : ''}">
+          <div class="debrief-xp-top">
+            ${this.renderPilotRankPill(this.save.pilotXp, true)}
+            <span class="debrief-xp-gain">+${pilotXpEarned ?? 0} 军衔经验</span>
+          </div>
+          ${
+            rankLeveledUp
+              ? `<div class="debrief-levelup-tag">${renderIcon('star', 10)} 晋升 ${escapeHtml(rankLeveledUp)}!</div>`
+              : ''
+          }
+          <div class="meter-track slim"><div class="meter-fill fill-hull" style="width:${rankPct}%"></div></div>
+        </div>
+        <div class="debrief-xp-card${masteryLeveledUp ? ' leveled-up' : ''}">
+          <div class="debrief-xp-top">
+            <span class="mastery-badge">${renderIcon('star', 9)}<span>${jetCode} 熟练度 LV.${mastery.level}</span></span>
+            <span class="debrief-xp-gain">+${jetMasteryXpEarned ?? 0} 座机熟练度</span>
+          </div>
+          ${
+            masteryLeveledUp
+              ? `<div class="debrief-levelup-tag">${renderIcon('star', 10)} 熟练度升至 LV.${masteryLeveledUp}!</div>`
+              : `<div class="debrief-mastery-sub">${escapeHtml(mastery.unlockedTitle)}</div>`
+          }
+          <div class="meter-track slim"><div class="meter-fill fill-overdrive" style="width:${masteryPct}%"></div></div>
+        </div>
+      </div>
+    `;
 
     this.els.stageOverlay.innerHTML = `
       <div class="debrief-wrap">
         <div class="debrief-col-stats">
           <div class="debrief-grade-row reticle-frame">
-            <div>
-              <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:3px;">
+            <div style="min-width:0;">
+              <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-bottom:3px;">
                 <span class="tac-tag tag-hud">${MODE_META[mode].label}</span>
                 <span class="tac-tag ${DIFF_META[diff].tag}">${DIFF_META[diff].short}</span>
                 <span class="tac-tag tag-steel">${escapeHtml(LIVERIES[livery].code)}</span>
+                <span class="tac-tag tag-ice">${spSpec.code}</span>
               </div>
               <div style="font-size:12px;font-weight:700;color:var(--text-main);">${escapeHtml(log.jetName)}</div>
               <div class="debrief-score">${log.score.toLocaleString()} PTS</div>
@@ -1903,7 +2503,12 @@ export class SkyfangApp {
                 任务功勋 +${log.meritEarned}${medalBonus > 0 ? ` · 勋章 +${medalBonus}` : ''}（当前总功勋 ${this.save.merit}）
               </div>
             </div>
-            <div class="debrief-grade-badge">${log.grade}</div>
+            <div class="debrief-stamps-col">
+              <div class="debrief-grade-badge">${log.grade}</div>
+              <div class="debrief-style-stamp" style="--style-color:${peakStyleCfg.color};" title="本局最高战技风格评级 ${peakStyle} (${peakStyleCfg.label})">
+                RANK ${peakStyle}
+              </div>
+            </div>
           </div>
 
           <div class="debrief-stats-grid">
@@ -1915,6 +2520,8 @@ export class SkyfangApp {
             <div class="sys-box"><span class="k">空投模块</span><span class="v">${log.upgrades.length} 项</span></div>
           </div>
 
+          ${damageChartHtml}
+          ${xpSectionHtml}
           ${medalsStripHtml}
           ${synHtml}
           <div class="debrief-mods-box">${modHtml}</div>
@@ -2036,7 +2643,7 @@ export class SkyfangApp {
   }
 
   // =========================================================================
-  // Modal 1: Hangar (8 Jets + Livery Switcher + 10 Permanent Upgrades)
+  // Modal 1: Hangar (8 Jets + 6 SP Weapons + 10 Permanent Upgrades)
   // =========================================================================
 
   private renderHangarModal(): void {
@@ -2044,6 +2651,12 @@ export class SkyfangApp {
 
     const totalUpgradeLevels = HANGAR_UPGRADES.reduce((sum, u) => sum + this.save.hangar[u.id], 0);
     const maxUpgradeLevels = HANGAR_UPGRADES.reduce((sum, u) => sum + u.maxLevel, 0);
+    const activeSpId = this.getSelectedSpWeapon();
+    const rankInfo = getPilotRank(this.save.pilotXp);
+    const rankPct = Math.round(rankInfo.progress * 100);
+    const rankXpText = rankInfo.next
+      ? `${Math.floor(this.save.pilotXp)} / ${rankInfo.next.minXp} XP`
+      : `${Math.floor(this.save.pilotXp)} XP (MAX)`;
 
     const jetCardsHtml = JET_ORDER.map((id) => {
       const jet = JET_SPECS[id];
@@ -2051,6 +2664,7 @@ export class SkyfangApp {
       const selected = this.save.selectedJet === id;
       const curLivery = this.getSelectedLivery(id);
       const thumb = assetManager.getJetPreviewDataUrl(id, curLivery);
+      const masteryStrip = this.renderJetMasteryStrip(id, false);
 
       const liveryHtml = LIVERY_ORDER.map((liv) => {
         const spec = LIVERIES[liv];
@@ -2083,6 +2697,7 @@ export class SkyfangApp {
               <div class="livery-row" style="margin-top:4px;">${liveryHtml}</div>
             </div>
           </div>
+          ${masteryStrip}
           <div style="font-size:11px;color:var(--text-dim);">
             <span class="tac-tag tag-amber">超载</span> ${escapeHtml(jet.overdriveName)} ·
             护盾 <strong class="num-hl">${jet.baseShield}</strong> ·
@@ -2102,6 +2717,50 @@ export class SkyfangApp {
                 : unlocked
                   ? '切换为主战机'
                   : `${renderIcon('lock', 12)} 解锁列装（${jet.unlockCost} 功勋）`
+            }
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    const spCardsHtml = SP_WEAPON_ORDER.map((spId) => {
+      const spec = SP_WEAPONS[spId];
+      const unlocked = this.isSpWeaponUnlocked(spId);
+      const selected = activeSpId === spId;
+      return `
+        <div class="hangar-card sp-weapon-card ${selected ? 'selected-jet' : ''}">
+          <div class="hangar-card-head">
+            <span class="hangar-card-title">
+              ${renderIcon(spec.icon, 14)}
+              <span class="sp-card-code">${spec.code}</span>
+              <span>${escapeHtml(spec.name)}</span>
+            </span>
+            <span class="tac-tag ${selected ? 'tag-hud' : 'tag-ice'}">${escapeHtml(spec.shortName)}</span>
+          </div>
+          <div class="sp-card-meta-row">
+            <span class="tac-tag tag-steel">锁定 ×${spec.lockCapMult.toFixed(2)}</span>
+            <span class="tac-tag tag-amber">伤害 ×${spec.damageMult.toFixed(2)}</span>
+            <span class="tac-tag tag-steel">冷却 ×${spec.cooldownMult.toFixed(2)}</span>
+            ${spec.pierceShields ? '<span class="tac-tag tag-ice">穿盾</span>' : ''}
+            ${spec.clearsBulletsOnBlast ? '<span class="tac-tag tag-hud">清弹</span>' : ''}
+            ${spec.isRailgunBeam ? '<span class="tac-tag tag-gold">纵列轨束</span>' : ''}
+            ${spec.isEwWave ? '<span class="tac-tag tag-ice">电战脉冲</span>' : ''}
+          </div>
+          <div class="medal-desc">${escapeHtml(spec.summary)}</div>
+          ${renderEffectList(spec.traits, true)}
+          <button
+            type="button"
+            class="btn ${selected ? 'btn-primary' : unlocked ? '' : 'btn-amber'}"
+            style="margin-top:auto;"
+            data-hangar-sp="${spId}"
+            ${!unlocked && this.save.merit < spec.unlockCost ? 'disabled' : ''}
+          >
+            ${
+              selected
+                ? '当前挂载外挂武器'
+                : unlocked
+                  ? '装配此挂架武器'
+                  : `${renderIcon('lock', 12)} 解锁并挂载（${spec.unlockCost} 功勋）`
             }
           </button>
         </div>
@@ -2145,13 +2804,26 @@ export class SkyfangApp {
     }).join('');
 
     this.els.modalBody.innerHTML = `
-      <div class="modal-summary-strip">
-        <span>可用功勋：<strong class="num-hl" style="color:var(--hud-amber);">${this.save.merit}</strong></span>
-        <span>联队战机：<strong class="num-hl">${this.save.unlockedJets.length} / ${JET_ORDER.length}</strong></span>
-        <span>永久改装总阶：<strong class="num-hl">${totalUpgradeLevels} / ${maxUpgradeLevels}</strong></span>
+      <div class="modal-summary-strip hangar-summary-strip">
+        <div class="hangar-rank-block">
+          <span class="pilot-rank-k">RANK</span>
+          ${this.renderPilotRankPill(this.save.pilotXp, false)}
+          <div class="hangar-rank-xp">
+            <div class="meter-track slim"><div class="meter-fill fill-hull" style="width:${rankPct}%"></div></div>
+            <span class="pilot-rank-xp-val">${rankXpText}</span>
+          </div>
+        </div>
+        <div class="hangar-counts-row">
+          <span>可用功勋：<strong class="num-hl" style="color:var(--hud-amber);">${this.save.merit}</strong></span>
+          <span>联队战机：<strong class="num-hl">${this.save.unlockedJets.length} / ${JET_ORDER.length}</strong></span>
+          <span>外挂武器：<strong class="num-hl">${this.save.unlockedSpWeapons.length} / ${SP_WEAPON_ORDER.length}</strong></span>
+          <span>永久改装：<strong class="num-hl">${totalUpgradeLevels} / ${maxUpgradeLevels}</strong></span>
+        </div>
       </div>
-      <div class="panel-title">FLEET HANGAR // 8 架联队战机与涂装</div>
+      <div class="panel-title">FLEET HANGAR // 8 架联队战机、熟练度与涂装</div>
       <div class="hangar-grid">${jetCardsHtml}</div>
+      <div class="panel-title" style="margin-top:4px;">SP HARDPOINT // 外挂特殊武器挂架 (${SP_WEAPON_ORDER.length} 项)</div>
+      <div class="hangar-grid">${spCardsHtml}</div>
       <div class="panel-title" style="margin-top:4px;">PERMANENT UPGRADES // 10 项永久机库改装</div>
       <div class="hangar-grid">${upgCardsHtml}</div>
     `;
@@ -2160,6 +2832,15 @@ export class SkyfangApp {
       btn.addEventListener('click', () => {
         const id = btn.dataset.hangarJet as JetId;
         if (this.unlockJetIfAffordable(id)) {
+          this.renderHangarModal();
+        }
+      });
+    });
+
+    this.els.modalBody.querySelectorAll<HTMLButtonElement>('[data-hangar-sp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const spId = btn.dataset.hangarSp as SpWeaponId;
+        if (this.handleSpWeaponSelect(spId)) {
           this.renderHangarModal();
         }
       });
@@ -2428,16 +3109,27 @@ export class SkyfangApp {
               const mode: GameModeType = entry.gameMode ?? (entry.endlessMode ? 'endless' : 'campaign');
               const diff: DifficultyId = entry.difficulty ?? 'standard';
               const liv: LiveryId = entry.livery ?? 'standard';
+              const spCode =
+                entry.spWeaponId && SP_WEAPONS[entry.spWeaponId]
+                  ? SP_WEAPONS[entry.spWeaponId].code
+                  : null;
+              const styleRank =
+                entry.maxStyleRank && STYLE_RANK_CONFIG[entry.maxStyleRank]
+                  ? entry.maxStyleRank
+                  : null;
+              const styleColor = styleRank ? STYLE_RANK_CONFIG[styleRank].color : '';
               const syns = entry.synergies ?? [];
 
               const modsHtml =
                 entry.upgrades.length === 0
                   ? '<span class="empty-hint">原厂标准挂载</span>'
                   : entry.upgrades
-                      .map(
-                        (u) =>
-                          `<span class="mod-chip ${u.rarity}">${renderIcon(u.icon, 11)}<span>${escapeHtml(u.name)}</span><span class="mod-cnt">×${u.count}</span></span>`,
-                      )
+                      .map((u) => {
+                        const isApex = Boolean(u.apex);
+                        return `<span class="mod-chip ${u.rarity}${isApex ? ' is-apex' : ''}">${
+                          isApex ? renderIcon('star', 10, 'apex-star-ico') : renderIcon(u.icon, 11)
+                        }<span>${escapeHtml(u.name)}</span><span class="mod-cnt">×${u.count}</span></span>`;
+                      })
                       .join('');
 
               const synsHtml =
@@ -2450,6 +3142,8 @@ export class SkyfangApp {
                       .join('')}</div>`
                   : '';
 
+              const damageMiniHtml = this.renderDamageBreakdownBar(entry.damageBreakdown, true);
+
               return `
                 <div class="log-row">
                   <div class="log-row-main" data-log-toggle="${entry.id}">
@@ -2459,8 +3153,14 @@ export class SkyfangApp {
                       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:12.5px;font-weight:800;">
                         <span>${escapeHtml(entry.jetName)}</span>
                         <span class="tac-tag tag-steel">${LIVERIES[liv].code}</span>
+                        ${spCode ? `<span class="tac-tag tag-ice">${spCode}</span>` : ''}
                         <span class="tac-tag tag-hud">${MODE_META[mode].short}</span>
                         <span class="tac-tag ${DIFF_META[diff].tag}">${DIFF_META[diff].short}</span>
+                        ${
+                          styleRank
+                            ? `<span class="log-style-chip" style="--style-color:${styleColor};">RANK ${styleRank}</span>`
+                            : ''
+                        }
                         ${entry.clearedCampaign ? '<span class="tac-tag tag-gold">通关</span>' : ''}
                       </div>
                       <div style="font-size:10.5px;color:var(--text-muted);font-family:var(--font-mono);margin-top:2px;">
@@ -2477,12 +3177,15 @@ export class SkyfangApp {
                       ? `<div class="log-detail">
                           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
                             <span style="font-size:11px;color:var(--text-dim);font-family:var(--font-mono);">
-                              时长 ${formatDuration(entry.durationSec)} · 获功勋 +${entry.meritEarned} · 模块 ${entry.upgrades.length} 项
+                              时长 ${formatDuration(entry.durationSec)} · 获功勋 +${entry.meritEarned} · 模块 ${entry.upgrades.length} 项${
+                                spCode ? ` · 外挂 ${spCode}` : ''
+                              }${styleRank ? ` · 峰值评级 ${styleRank}` : ''}
                             </span>
                             <button type="button" class="btn-subtle-sm" data-log-poster="${entry.id}">
                               ${renderIcon('download', 12)}<span>导出战报档案 PNG</span>
                             </button>
                           </div>
+                          ${damageMiniHtml}
                           ${synsHtml}
                           <div style="display:flex;flex-wrap:wrap;gap:4px;">${modsHtml}</div>
                         </div>`
@@ -2726,7 +3429,7 @@ export class SkyfangApp {
 
     this.els.modalBody.innerHTML = `
       <div style="font-size:12px;color:var(--text-dim);line-height:1.5;">
-        支持在桌面与移动端浏览器之间无损迁移功勋、8 架战机、涂装、24 枚勋章、敌情图鉴、航电设置与 Top 50 飞行日志。采用压缩格式 <code style="color:var(--hud-green);">SKYFANG2:</code>（兼容旧版 <code style="color:var(--hud-green);">SKYFANG1:</code> 与 <code style="color:var(--hud-green);">.json</code>），自动拦截跨游戏或被篡改的数据。
+        支持在桌面与移动端浏览器之间无损迁移功勋、8 架战机、6 项外挂特殊武器、军衔与座机熟练度、涂装、${MEDALS.length} 枚勋章、敌情图鉴、航电设置与 Top 50 飞行日志。采用压缩格式 <code style="color:var(--hud-green);">SKYFANG2:</code>（兼容旧版 <code style="color:var(--hud-green);">SKYFANG1:</code> 与 <code style="color:var(--hud-green);">.json</code>），自动拦截跨游戏或被篡改的数据。
       </div>
       ${feedbackHtml}
 

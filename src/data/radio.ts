@@ -744,6 +744,262 @@ export const RADIO_CATALOG: Record<string, Record<string, RadioLine[]>> = {
       },
     ],
   },
+
+  corridor_enter: {
+    ace_intercept: [
+      {
+        sender: 'AWACS 天眼',
+        channel: 'CH-12 高危告警',
+        text: '已切入高危王牌拦截航道！雷达捕获多支精锐编队，击坠功勋倍率上调至 ×1.8。',
+        level: 'alert',
+      },
+      {
+        sender: '友军电台',
+        channel: 'CH-09 联队内通',
+        text: '前面全是敌方王牌老手，保持横向拉扯和桶滚节拍，拿下这波就能拿顶配模块。',
+        level: 'warn',
+      },
+    ],
+    black_market: [
+      {
+        sender: '加密中继「灰隼」',
+        channel: 'CH-88 暗网暗频',
+        text: '走私护航航道已标定。清掉押运编队，这批未入列的黑市军工改装件归你挑。',
+        level: 'warn',
+      },
+      {
+        sender: 'AWACS 天眼',
+        channel: 'CH-01 战术总频',
+        text: '确认进入走私黑市空域。战地采购折扣通道已同步，注意护航炮艇的重火力网。',
+        level: 'info',
+      },
+    ],
+    tanker_refuel: [
+      {
+        sender: '加油机「圣杯一号」',
+        channel: 'CH-05 空中加油',
+        text: '加油机已稳定在 FL280 航线。清扫尾随骚扰机，波次结束后立即为你补油修甲并满充护盾。',
+        level: 'info',
+      },
+      {
+        sender: '地勤整备',
+        channel: 'CH-03 后勤空投',
+        text: '本航道确认有敌方补给运输机横穿，顺手拦截可额外夺取修复与超载核心。',
+        level: 'ace',
+      },
+    ],
+    ecm_storm: [
+      {
+        sender: 'AWACS 天眼',
+        channel: 'CH-12 电子告警',
+        text: '进入电子风暴走廊！空域电离过载已为你直充 +50% 超载能量，注意规避雷电预警带。',
+        level: 'alert',
+      },
+      {
+        sender: '地勤整备',
+        channel: 'CH-03 航电协同',
+        text: '电子战干扰机正在前方集结，压制雷达期间可依靠近防与外挂反辐射吊舱反打。',
+        level: 'warn',
+      },
+    ],
+    standard: [
+      {
+        sender: 'AWACS 天眼',
+        channel: 'CH-01 战术总频',
+        text: '保持常规拦截航道推进，敌方制式编队正在前方展开，按既定节奏逐批肃清。',
+        level: 'info',
+      },
+    ],
+    flagship: [
+      {
+        sender: 'AWACS 天眼',
+        channel: 'CH-12 斩首频道',
+        text: '已切入战区核心空域，前方高能信号确认系敌方主战旗舰，全武器解锁准备决战！',
+        level: 'alert',
+      },
+    ],
+    default: [
+      {
+        sender: 'AWACS 天眼',
+        channel: 'CH-01 战术总频',
+        text: '新航道航向锁定，空域态势已更新至座舱战术显控。',
+        level: 'info',
+      },
+    ],
+  },
+
+  hvt_spawn: {
+    default: [
+      {
+        sender: 'AWACS 天眼',
+        channel: 'CH-12 悬赏急报',
+        text: '紧急插入！雷达捕获敌方高价值悬赏王牌（HVT）高速掠过空域，限时窗口内将其击坠！',
+        level: 'alert',
+      },
+      {
+        sender: '敌方悬赏王牌',
+        channel: 'CH-07 敌方明码',
+        text: '联队通缉令上的价码还不够高。敢追上我的航速，就来试试看。',
+        level: 'enemy',
+      },
+      {
+        sender: '友军电台',
+        channel: 'CH-09 情报科',
+        text: '悬赏目标正在试图脱离战区雷达网！集火拦截可获得高额功勋与满溢补给！',
+        level: 'ace',
+      },
+    ],
+  },
+
+  hvt_killed: {
+    default: [
+      {
+        sender: 'AWACS 天眼',
+        channel: 'CH-01 战术总频',
+        text: '悬赏王牌确认击坠！敌方指挥链出现断层，高额悬赏功勋已即时入账。',
+        level: 'ace',
+      },
+      {
+        sender: '友军电台',
+        channel: 'CH-09 情报科',
+        text: '干得漂亮，通缉名单上又划掉一个硬茬！散落的战术补给抓紧回收。',
+        level: 'ace',
+      },
+      {
+        sender: '地勤整备',
+        channel: 'CH-02 机务频道',
+        text: '黑匣子已记录悬赏斩首战果，返航后给你的机鼻多涂一颗红星。',
+        level: 'info',
+      },
+    ],
+  },
+
+  allied_support: {
+    default: [
+      {
+        sender: '友军「苍鹰二中队」',
+        channel: 'CH-09 联合支援',
+        text: '友军护航编队切入交战空域！已展开跨空域火力压制，为你撕开正面突破口！',
+        level: 'ace',
+      },
+      {
+        sender: 'AWACS 天眼',
+        channel: 'CH-01 战术总频',
+        text: '联合防空支援抵达空域，友军掩护火力上线，趁势压进收割敌军编队！',
+        level: 'info',
+      },
+      {
+        sender: '友军炮艇「铁砧」',
+        channel: 'CH-09 联合支援',
+        text: '长机，我部已锁定你前方空域，联合压制弹幕投放完毕，尽管放手突击！',
+        level: 'ace',
+      },
+    ],
+  },
+
+  style_ace: {
+    default: [
+      {
+        sender: 'AWACS 天眼',
+        channel: 'CH-01 战术总频',
+        text: '实时战技评估突破上限——评级 ACE！全频段积分与战功倍率进入巅峰状态！',
+        level: 'ace',
+      },
+      {
+        sender: '友军电台',
+        channel: 'CH-09 联队内通',
+        text: '看那条机动轨迹！在那种弹幕密度里还能稳住 ACE 评级，敌方中队彻底乱阵脚了！',
+        level: 'ace',
+      },
+      {
+        sender: '敌方防空指挥',
+        channel: 'CH-07 敌方明码',
+        text: '各编队注意，敌方王牌已进入全面压制状态，切勿单独接敌，立即收缩阵型！',
+        level: 'enemy',
+      },
+    ],
+  },
+
+  apex_awakened: {
+    multilock_array: [
+      {
+        sender: '地勤整备',
+        channel: 'CH-03 航电协同',
+        text: '满阶武装觉醒「全域相控阵觉醒」在线！扫频速率突破限幅，每次齐射自动追加追击导弹。',
+        level: 'synergy',
+      },
+    ],
+    cluster_warhead: [
+      {
+        sender: '地勤整备',
+        channel: 'CH-03 航电协同',
+        text: '满阶武装觉醒「集束子母弹觉醒」激活！主导弹引爆后将自动分裂 3 枚寻的子母微弹。',
+        level: 'synergy',
+      },
+    ],
+    ciws_laser: [
+      {
+        sender: '地勤整备',
+        channel: 'CH-03 航电协同',
+        text: '满阶武装觉醒「双联近防觉醒」上线！CIWS 切入双目标并行拦截并附带高压反伤电弧。',
+        level: 'synergy',
+      },
+    ],
+    wingman_squad: [
+      {
+        sender: '地勤整备',
+        channel: 'CH-03 航电协同',
+        text: '满阶武装觉醒「蜂群编队觉醒」同步完成！全员僚机已解锁穿透脉冲激光扫射。',
+        level: 'synergy',
+      },
+    ],
+    flare_blast: [
+      {
+        sender: '地勤整备',
+        channel: 'CH-03 航电协同',
+        text: '满阶武装觉醒「凤凰火环觉醒」激活！桶滚瞬间将展开超大范围清弹火环并延长无敌窗口。',
+        level: 'synergy',
+      },
+    ],
+    railgun_pierce: [
+      {
+        sender: '地勤整备',
+        channel: 'CH-03 航电协同',
+        text: '满阶武装觉醒「轨道贯穿觉醒」就绪！主炮每第 5 轮自动射出超高速穿透轨炮箭弹。',
+        level: 'synergy',
+      },
+    ],
+    shield_overcharge: [
+      {
+        sender: '地勤整备',
+        channel: 'CH-03 航电协同',
+        text: '满阶武装觉醒「零延迟相控盾觉醒」在线！护盾回充延迟减半，满盾状态下暴击率大幅提升。',
+        level: 'synergy',
+      },
+    ],
+    vulcan_overdrive: [
+      {
+        sender: '地勤整备',
+        channel: 'CH-03 航电协同',
+        text: '满阶武装觉醒「狂暴转管觉醒」激活！连续命中将叠加热机射速，正面火力彻底解禁。',
+        level: 'synergy',
+      },
+    ],
+    default: [
+      {
+        sender: '地勤整备',
+        channel: 'CH-03 航电协同',
+        text: '核心模块达到满阶构型，终极武装觉醒协议已正式解除限幅！',
+        level: 'synergy',
+      },
+      {
+        sender: 'AWACS 天眼',
+        channel: 'CH-01 战术总频',
+        text: '检测到座机主武装能源曲线跃升，满阶觉醒形态已上线，准许全面压制！',
+        level: 'synergy',
+      },
+    ],
+  },
 };
 
 const FALLBACK_LINE: RadioLine = {

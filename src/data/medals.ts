@@ -233,6 +233,60 @@ export const MEDALS: MedalDef[] = [
     meritReward: 150,
     liveryUnlock: { jetId: 'adfx01', livery: 'arctic' },
   },
+  {
+    id: 'style_ace',
+    code: 'MED-25',
+    name: '风格评级 ACE',
+    icon: 'star',
+    tier: 'gold',
+    description: '单次出击在空战中将动态战技评级推升至最高阶 ACE。',
+    meritReward: 100,
+  },
+  {
+    id: 'shard_storm',
+    code: 'MED-26',
+    name: '消弹晶簇猎手',
+    icon: 'bolt',
+    tier: 'silver',
+    description: '单次出击累计回收 80 枚及以上消弹转化晶簇。',
+    meritReward: 70,
+  },
+  {
+    id: 'hvt_hunter',
+    code: 'MED-27',
+    name: '悬赏王牌斩首',
+    icon: 'crosshair',
+    tier: 'silver',
+    description: '在限时拦截窗口内击坠至少 1 架敌方悬赏王牌目标（HVT）。',
+    meritReward: 80,
+  },
+  {
+    id: 'black_market_dealer',
+    code: 'MED-28',
+    name: '黑市空域常客',
+    icon: 'shop',
+    tier: 'bronze',
+    description: '主动切入走私黑市空域航道并完成该波次突袭交战。',
+    meritReward: 50,
+  },
+  {
+    id: 'apex_awakened',
+    code: 'MED-29',
+    name: '满阶武装觉醒',
+    icon: 'overclock',
+    tier: 'gold',
+    description: '单次出击将任意核心战术模块叠至满阶并触发终极觉醒形态。',
+    meritReward: 95,
+  },
+  {
+    id: 'eml_marksman',
+    code: 'MED-30',
+    name: '电磁轨炮专家',
+    icon: 'laser',
+    tier: 'silver',
+    description: '挂载 EML 机载电磁轨炮吊舱出击并击毁至少 1 座战区旗舰。',
+    meritReward: 90,
+  },
 ];
 
 const MEDAL_CHECKS: Record<string, (ctx: RunMedalContext) => boolean> = {
@@ -261,6 +315,12 @@ const MEDAL_CHECKS: Record<string, (ctx: RunMedalContext) => boolean> = {
   daily_clear: (ctx) => ctx.gameMode === 'daily' && ctx.clearedCampaign,
   fleet_four: (ctx) => ctx.save.unlockedJets.length >= 4,
   fleet_all: (ctx) => ctx.save.unlockedJets.length >= 8,
+  style_ace: (ctx) => ctx.maxStyleRank === 'ACE',
+  shard_storm: (ctx) => ctx.cancelShardsCollected >= 80,
+  hvt_hunter: (ctx) => ctx.hvtKillsInRun >= 1,
+  black_market_dealer: (ctx) => ctx.blackMarketEntered,
+  apex_awakened: (ctx) => ctx.apexCount >= 1,
+  eml_marksman: (ctx) => ctx.spWeaponId === 'eml_rail' && ctx.bossKillsInRun >= 1,
 };
 
 export function evaluateRunMedals(ctx: RunMedalContext): MedalDef[] {

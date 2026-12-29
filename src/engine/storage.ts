@@ -1,4 +1,5 @@
 import type {
+  DamageBreakdown,
   DifficultyId,
   EquippedUpgradeEntry,
   FlightLogEntry,
@@ -8,12 +9,16 @@ import type {
   JetId,
   LiveryId,
   SaveDataV1,
+  SpWeaponId,
+  StyleRank,
   UpgradeDef,
   UserSettings,
 } from '../types';
 import { HANGAR_UPGRADES } from '../data/hangar';
 import { JET_ORDER, JET_SPECS, LIVERY_ORDER, getLiveryKey } from '../data/jets';
 import { MEDALS } from '../data/medals';
+import { getJetMastery } from '../data/ranks';
+import { SP_WEAPON_ORDER } from '../data/spWeapons';
 import { THEATERS } from '../data/theaters';
 import { AIRDROP_UPGRADES } from '../data/upgrades';
 
@@ -28,6 +33,7 @@ const MAX_DAILY_DATES = 180;
 const VALID_DIFFICULTIES: readonly DifficultyId[] = ['standard', 'ace', 'realistic'];
 const VALID_GAME_MODES: readonly GameModeType[] = ['campaign', 'endless', 'boss_rush', 'daily'];
 const VALID_GRADES: readonly FlightLogEntry['grade'][] = ['S+', 'S', 'A', 'B', 'C'];
+const VALID_STYLE_RANKS: readonly StyleRank[] = ['D', 'C', 'B', 'A', 'S', 'SS', 'ACE'];
 const VALID_RARITIES: readonly UpgradeDef['rarity'][] = [
   'standard',
   'tactical',
@@ -80,6 +86,9 @@ const VALID_ICONS: ReadonlySet<IconId> = new Set<IconId>([
   'download',
   'upload',
   'folder',
+  'route',
+  'shop',
+  'star',
 ]);
 
 const UPGRADE_CATALOG = new Map<string, UpgradeDef>(
@@ -97,6 +106,9 @@ export interface FlightLogRecordExtras {
   bossRushCleared?: boolean;
   bossRushDurationSec?: number;
   medalBonusMerit?: number;
+  pilotXpEarned?: number;
+  jetMasteryXpEarned?: number;
+  tutorialDone?: boolean;
 }
 
 export function createDefaultSettings(): UserSettings {
@@ -120,6 +132,11 @@ export function createDefaultSave(): SaveDataV1 {
     selectedJet: 'j20',
     selectedLiveries: {},
     unlockedLiveries: [],
+    selectedSpWeapon: 'aam_std',
+    unlockedSpWeapons: ['aam_std'],
+    pilotXp: 0,
+    jetMasteryXp: {},
+    tutorialDone: false,
     autoSalvo: false,
     muted: false,
     difficulty: 'standard',
@@ -151,6 +168,11 @@ export function createDefaultSave(): SaveDataV1 {
     settings: createDefaultSettings(),
     flightLogs: [],
   };
+}
+
+function toNonNegInt(value: unknown): number {
+  const num = Number(value);
+  return Number.isFinite(num) ? Math.max(0, Math.floor(num)) : 0;
 }
 
 function clampUnit(value: unknown, fallback: number): number {
@@ -203,6 +225,46 @@ function sanitizeSettings(raw: unknown): UserSettings {
   };
 }
 
+function sanitizeDamageBreakdown(raw: unknown): DamageBreakdown | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  if (Array.isArray(raw)) {
+    if (raw.length < 5) return undefined;
+    const nums = raw.slice(0, 5).map((v) => Number(v));
+    if (!nums.every((n) => Number.isFinite(n))) return undefined;
+    return {
+      cannon: Math.max(0, Math.floor(nums[0])),
+      missile: Math.max(0, Math.floor(nums[1])),
+      wingman: Math.max(0, Math.floor(nums[2])),
+      synergy: Math.max(0, Math.floor(nums[3])),
+      overdrive: Math.max(0, Math.floor(nums[4])),
+    };
+  }
+  const obj = raw as Record<string, unknown>;
+  const keys: Array<keyof DamageBreakdown> = [
+    'cannon',
+    'missile',
+    'wingman',
+    'synergy',
+    'overdrive',
+  ];
+  let hasAnyNumeric = false;
+  const result: DamageBreakdown = {
+    cannon: 0,
+    missile: 0,
+    wingman: 0,
+    synergy: 0,
+    overdrive: 0,
+  };
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      hasAnyNumeric = true;
+      result[key] = Math.max(0, Math.floor(val));
+    }
+  }
+  return hasAnyNumeric ? result : undefined;
+}
+
 function sanitizeFlightLogEntry(raw: unknown): FlightLogEntry | null {
   if (!raw || typeof raw !== 'object') return null;
   const e = raw as Record<string, unknown>;
@@ -222,13 +284,15 @@ function sanitizeFlightLogEntry(raw: unknown): FlightLogEntry | null {
       const u = item as Record<string, unknown>;
       if (typeof u.id !== 'string' || !u.id) continue;
       const def = UPGRADE_CATALOG.get(u.id);
-      upgrades.push({
+      const cleanUpgrade: EquippedUpgradeEntry = {
         id: u.id,
         name: typeof u.name === 'string' && u.name ? u.name : (def?.name ?? u.id),
         count: Math.max(1, Math.floor(Number(u.count) || 1)),
         rarity: sanitizeRarity(u.rarity, u.id),
         icon: sanitizeIcon(u.icon, u.id),
-      });
+      };
+      if (u.apex === true) cleanUpgrade.apex = true;
+      upgrades.push(cleanUpgrade);
     }
   }
 
@@ -261,11 +325,27 @@ function sanitizeFlightLogEntry(raw: unknown): FlightLogEntry | null {
   if (typeof e.livery === 'string' && LIVERY_ORDER.includes(e.livery as LiveryId)) {
     entry.livery = e.livery as LiveryId;
   }
+  if (typeof e.spWeaponId === 'string' && SP_WEAPON_ORDER.includes(e.spWeaponId as SpWeaponId)) {
+    entry.spWeaponId = e.spWeaponId as SpWeaponId;
+  }
   if (typeof e.gameMode === 'string' && VALID_GAME_MODES.includes(e.gameMode as GameModeType)) {
     entry.gameMode = e.gameMode as GameModeType;
   }
   if (typeof e.difficulty === 'string' && VALID_DIFFICULTIES.includes(e.difficulty as DifficultyId)) {
     entry.difficulty = e.difficulty as DifficultyId;
+  }
+  if (typeof e.maxStyleRank === 'string' && VALID_STYLE_RANKS.includes(e.maxStyleRank as StyleRank)) {
+    entry.maxStyleRank = e.maxStyleRank as StyleRank;
+  }
+  const cleanBreakdown = sanitizeDamageBreakdown(e.damageBreakdown);
+  if (cleanBreakdown) {
+    entry.damageBreakdown = cleanBreakdown;
+  }
+  if (typeof e.pilotRankCode === 'string') {
+    const trimmedCode = e.pilotRankCode.trim();
+    if (trimmedCode.length > 0) {
+      entry.pilotRankCode = trimmedCode.slice(0, 32);
+    }
   }
   if (Array.isArray(e.synergies)) {
     const cleanSynergies = Array.from(
@@ -418,7 +498,9 @@ async function decompressDeflateRaw(data: Uint8Array): Promise<Uint8Array> {
 
 type SlimUpgrade =
   | [string, number]
-  | [string, number, string, UpgradeDef['rarity'], string];
+  | [string, number, 1]
+  | [string, number, string, UpgradeDef['rarity'], string]
+  | [string, number, string, UpgradeDef['rarity'], string, 1];
 
 interface SlimFlightLog {
   id: string;
@@ -426,6 +508,7 @@ interface SlimFlightLog {
   j: JetId;
   jn?: string;
   lv?: LiveryId;
+  sw?: SpWeaponId;
   gm?: GameModeType;
   df?: DifficultyId;
   s: number;
@@ -439,10 +522,13 @@ interface SlimFlightLog {
   cc?: 1;
   em?: 1;
   g: FlightLogEntry['grade'];
+  sr?: StyleRank;
   me: number;
   u?: SlimUpgrade[];
   sy?: string[];
   md?: string[];
+  db?: [number, number, number, number, number];
+  pr?: string;
 }
 
 interface SlimSettings {
@@ -463,6 +549,11 @@ interface SlimSkyfangV2 {
   sj?: JetId;
   sl?: Partial<Record<JetId, LiveryId>>;
   ul?: string[];
+  sw?: SpWeaponId;
+  usw?: SpWeaponId[];
+  px?: number;
+  jmx?: Partial<Record<JetId, number>>;
+  td?: 1;
   as?: 1;
   mu?: 1;
   df?: DifficultyId;
@@ -498,6 +589,19 @@ function slimSaveForV2(save: SaveDataV1): SlimSkyfangV2 {
   }
   if (Object.keys(sl).length > 0) slim.sl = sl;
   if (save.unlockedLiveries.length > 0) slim.ul = save.unlockedLiveries;
+
+  if (save.selectedSpWeapon !== 'aam_std') slim.sw = save.selectedSpWeapon;
+  if (!(save.unlockedSpWeapons.length === 1 && save.unlockedSpWeapons[0] === 'aam_std')) {
+    slim.usw = save.unlockedSpWeapons;
+  }
+  if (save.pilotXp > 0) slim.px = Math.floor(save.pilotXp);
+
+  const jmx: Partial<Record<JetId, number>> = {};
+  for (const [k, xp] of Object.entries(save.jetMasteryXp)) {
+    if (typeof xp === 'number' && xp > 0) jmx[k as JetId] = Math.floor(xp);
+  }
+  if (Object.keys(jmx).length > 0) slim.jmx = jmx;
+  if (save.tutorialDone) slim.td = 1;
 
   if (save.autoSalvo) slim.as = 1;
   if (save.muted) slim.mu = 1;
@@ -574,21 +678,37 @@ function slimSaveForV2(save: SaveDataV1): SlimSkyfangV2 {
       if (log.jetName !== defaultJetName) slLog.jn = log.jetName;
       if (log.theaterName !== defaultTheaterName) slLog.tn = log.theaterName;
       if (log.livery && log.livery !== 'standard') slLog.lv = log.livery;
+      if (log.spWeaponId) slLog.sw = log.spWeaponId;
       if (log.gameMode && log.gameMode !== 'campaign') slLog.gm = log.gameMode;
       if (log.difficulty && log.difficulty !== 'standard') slLog.df = log.difficulty;
       if (log.clearedCampaign) slLog.cc = 1;
       if (log.endlessMode) slLog.em = 1;
+      if (log.maxStyleRank) slLog.sr = log.maxStyleRank;
       if (log.upgrades.length > 0) {
         slLog.u = log.upgrades.map((u): SlimUpgrade => {
           const def = UPGRADE_CATALOG.get(u.id);
-          if (def && def.name === u.name && def.rarity === u.rarity && def.icon === u.icon) {
-            return [u.id, u.count];
+          const matchesCatalog =
+            def && def.name === u.name && def.rarity === u.rarity && def.icon === u.icon;
+          if (matchesCatalog) {
+            return u.apex ? [u.id, u.count, 1] : [u.id, u.count];
           }
-          return [u.id, u.count, u.name, u.rarity, u.icon];
+          return u.apex
+            ? [u.id, u.count, u.name, u.rarity, u.icon, 1]
+            : [u.id, u.count, u.name, u.rarity, u.icon];
         });
       }
       if (log.synergies && log.synergies.length > 0) slLog.sy = log.synergies;
       if (log.medalsEarned && log.medalsEarned.length > 0) slLog.md = log.medalsEarned;
+      if (log.damageBreakdown) {
+        slLog.db = [
+          toNonNegInt(log.damageBreakdown.cannon),
+          toNonNegInt(log.damageBreakdown.missile),
+          toNonNegInt(log.damageBreakdown.wingman),
+          toNonNegInt(log.damageBreakdown.synergy),
+          toNonNegInt(log.damageBreakdown.overdrive),
+        ];
+      }
+      if (log.pilotRankCode) slLog.pr = log.pilotRankCode;
       return slLog;
     });
   }
@@ -622,13 +742,18 @@ function expandV2Save(raw: unknown): SaveDataV1 | null {
             continue;
           }
           const def = UPGRADE_CATALOG.get(su[0]);
-          upgrades.push({
+          const hasCustomMeta = typeof su[2] === 'string';
+          const expandedUpgrade: EquippedUpgradeEntry = {
             id: su[0],
             count: Math.max(1, Math.floor(su[1])),
-            name: typeof su[2] === 'string' ? su[2] : (def?.name ?? su[0]),
-            rarity: sanitizeRarity(su[3], su[0]),
-            icon: sanitizeIcon(su[4], su[0]),
-          });
+            name: hasCustomMeta ? (su[2] as string) : (def?.name ?? su[0]),
+            rarity: sanitizeRarity(hasCustomMeta ? su[3] : undefined, su[0]),
+            icon: sanitizeIcon(hasCustomMeta ? su[4] : undefined, su[0]),
+          };
+          if (su[2] === 1 || su[5] === 1) {
+            expandedUpgrade.apex = true;
+          }
+          upgrades.push(expandedUpgrade);
         }
       }
 
@@ -656,10 +781,17 @@ function expandV2Save(raw: unknown): SaveDataV1 | null {
       };
 
       if (item.lv) logEntry.livery = item.lv;
+      if (item.sw) logEntry.spWeaponId = item.sw;
       if (item.gm) logEntry.gameMode = item.gm;
       if (item.df) logEntry.difficulty = item.df;
+      if (item.sr) logEntry.maxStyleRank = item.sr;
       if (Array.isArray(item.sy) && item.sy.length > 0) logEntry.synergies = item.sy;
       if (Array.isArray(item.md) && item.md.length > 0) logEntry.medalsEarned = item.md;
+      const expandedBreakdown = sanitizeDamageBreakdown(item.db);
+      if (expandedBreakdown) logEntry.damageBreakdown = expandedBreakdown;
+      if (typeof item.pr === 'string' && item.pr.trim().length > 0) {
+        logEntry.pilotRankCode = item.pr.trim();
+      }
 
       flightLogs.push(logEntry);
     }
@@ -685,6 +817,11 @@ function expandV2Save(raw: unknown): SaveDataV1 | null {
     selectedJet: s.sj ?? 'j20',
     selectedLiveries: s.sl ?? {},
     unlockedLiveries: s.ul ?? [],
+    selectedSpWeapon: s.sw ?? 'aam_std',
+    unlockedSpWeapons: s.usw ?? ['aam_std'],
+    pilotXp: s.px ?? 0,
+    jetMasteryXp: s.jmx ?? {},
+    tutorialDone: s.td === 1,
     autoSalvo: s.as === 1,
     muted: s.mu === 1,
     difficulty: s.df ?? 'standard',
@@ -740,6 +877,31 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
       }
     }
   }
+
+  const unlockedSpRaw: SpWeaponId[] = Array.isArray(obj.unlockedSpWeapons)
+    ? obj.unlockedSpWeapons.filter((x): x is SpWeaponId => SP_WEAPON_ORDER.includes(x as SpWeaponId))
+    : ['aam_std'];
+  if (!unlockedSpRaw.includes('aam_std')) unlockedSpRaw.unshift('aam_std');
+  const unlockedSpWeapons = Array.from(new Set(unlockedSpRaw));
+
+  const selectedSpWeapon: SpWeaponId =
+    typeof obj.selectedSpWeapon === 'string' &&
+    unlockedSpWeapons.includes(obj.selectedSpWeapon as SpWeaponId)
+      ? (obj.selectedSpWeapon as SpWeaponId)
+      : 'aam_std';
+
+  const pilotXp = Math.max(0, Math.floor(Number(obj.pilotXp) || 0));
+
+  const jetMasteryXp: Partial<Record<JetId, number>> = {};
+  if (obj.jetMasteryXp && typeof obj.jetMasteryXp === 'object') {
+    for (const [k, v] of Object.entries(obj.jetMasteryXp as Record<string, unknown>)) {
+      if (!JET_ORDER.includes(k as JetId)) continue;
+      const xpVal = Math.floor(Number(v) || 0);
+      if (xpVal > 0) jetMasteryXp[k as JetId] = xpVal;
+    }
+  }
+
+  const tutorialDone = Boolean(obj.tutorialDone);
 
   const difficulty: DifficultyId = VALID_DIFFICULTIES.includes(obj.difficulty as DifficultyId)
     ? (obj.difficulty as DifficultyId)
@@ -808,6 +970,11 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
     selectedJet,
     selectedLiveries,
     unlockedLiveries,
+    selectedSpWeapon,
+    unlockedSpWeapons,
+    pilotXp,
+    jetMasteryXp,
+    tutorialDone,
     autoSalvo: Boolean(obj.autoSalvo),
     muted: Boolean(obj.muted),
     difficulty,
@@ -926,10 +1093,26 @@ export function recordFlightLog(
       ? { ...entry, medalsEarned: newlyUnlockedMedals }
       : entry;
 
+  const pilotXpGain = toNonNegInt(extras?.pilotXpEarned ?? 0);
+  const nextPilotXp = save.pilotXp + pilotXpGain;
+
+  const masteryGain = toNonNegInt(extras?.jetMasteryXpEarned ?? 0);
+  const nextJetMasteryXp: Partial<Record<JetId, number>> = { ...save.jetMasteryXp };
+  const updatedJetMasteryXp = (nextJetMasteryXp[entry.jetId] ?? 0) + masteryGain;
+  if (updatedJetMasteryXp > 0) {
+    nextJetMasteryXp[entry.jetId] = updatedJetMasteryXp;
+  }
+  if (getJetMastery(updatedJetMasteryXp).level >= 3) {
+    nextLiverySet.add(getLiveryKey(entry.jetId, 'arctic'));
+  }
+
   const next: SaveDataV1 = {
     ...save,
     merit: save.merit + Math.max(0, Math.floor(entry.meritEarned)) + medalBonusMerit,
     unlockedLiveries: Array.from(nextLiverySet),
+    pilotXp: nextPilotXp,
+    jetMasteryXp: nextJetMasteryXp,
+    tutorialDone: save.tutorialDone || Boolean(extras?.tutorialDone),
     bestScore: Math.max(save.bestScore, Math.floor(entry.score)),
     bestWave: Math.max(save.bestWave, Math.floor(entry.wave)),
     bestBossRushSec: nextBestBossRushSec,
@@ -1121,7 +1304,7 @@ export function exportSaveJson(save: SaveDataV1): string {
   return JSON.stringify(
     {
       game: 'skyfang-ace',
-      version: 'v1.0.0',
+      version: 'v2.0.0',
       author: 'Romantic-White',
       exportedAt: new Date().toISOString(),
       code,
@@ -1136,7 +1319,7 @@ export async function exportSaveJsonAsync(save: SaveDataV1): Promise<string> {
   return JSON.stringify(
     {
       game: 'skyfang-ace',
-      version: 'v1.0.0',
+      version: 'v2.0.0',
       author: 'Romantic-White',
       exportedAt: new Date().toISOString(),
       code,

@@ -44,6 +44,9 @@ const ICON_PATHS: Record<IconId, string> = {
   download: '<path d="M8 2.5v7.5M5 7.5l3 3 3-3M2.5 12.8h11"/>',
   upload: '<path d="M8 10.5V3M5 5.5l3-3 3 3M2.5 12.8h11"/>',
   folder: '<path d="M2.5 4h4l1.5 1.5h5.5V13h-11V4z"/>',
+  route: '<circle cx="3.5" cy="12.5" r="1.5"/><circle cx="12.5" cy="3.5" r="1.5"/><circle cx="12.5" cy="12.5" r="1.5"/><path d="M4.8 11.2L11.2 4.8M5 12.5h6"/>',
+  shop: '<path d="M2.5 5.5h11l-1 8h-9l-1-8z"/><path d="M5.5 5.5V4a2.5 2.5 0 015 0v1.5M6 9h4"/>',
+  star: '<polygon points="8,2 9.8,6 14,6.4 10.8,9.2 11.8,13.5 8,11.2 4.2,13.5 5.2,9.2 2,6.4 6.2,6"/>',
 };
 
 export function renderIcon(id: IconId, size = 14, className = ''): string {

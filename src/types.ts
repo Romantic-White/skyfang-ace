@@ -1,8 +1,114 @@
-export type JetId = 'j20' | 'su35' | 'f22' | 'b21';
+export type JetId =
+  | 'j20'
+  | 'su35'
+  | 'f22'
+  | 'b21'
+  | 'j35'
+  | 'f15ex'
+  | 'yf23'
+  | 'adfx01';
 
-export type TheaterId = 'ocean' | 'canyon' | 'arctic' | 'stratosphere';
+export type LiveryId = 'standard' | 'arctic' | 'ace';
 
-export type EnemySpriteKey = 'interceptor' | 'bomber' | 'ace_fox' | 'dreadnought';
+export type TheaterId =
+  | 'ocean'
+  | 'canyon'
+  | 'arctic'
+  | 'desert'
+  | 'nightcity'
+  | 'stratosphere';
+
+export type WeatherType =
+  | 'storm'
+  | 'canyon_wind'
+  | 'blizzard'
+  | 'sandstorm'
+  | 'night_rain'
+  | 'orbital';
+
+export type EnemySpriteKey =
+  | 'interceptor'
+  | 'bomber'
+  | 'ace_fox'
+  | 'dreadnought'
+  | 'beluga_fortress'
+  | 'manticore_gunship'
+  | 'night_owl'
+  | 'sovereign_orbital'
+  | 'ew_jammer'
+  | 'gunship'
+  | 'stealth_striker'
+  | 'supply_transport';
+
+export type EnemyKind =
+  | 'interceptor'
+  | 'bomber'
+  | 'ace_fox'
+  | 'drone_swarm'
+  | 'ew_jammer'
+  | 'gunship'
+  | 'cruise_missile'
+  | 'aegis_drone'
+  | 'stealth_striker'
+  | 'supply_transport'
+  | 'elite_leader'
+  | 'boss';
+
+export type GameModeType = 'campaign' | 'endless' | 'boss_rush' | 'daily';
+
+export type DifficultyId = 'standard' | 'ace' | 'realistic';
+
+export type PickupKind =
+  | 'repair'
+  | 'shield_cell'
+  | 'overdrive_core'
+  | 'merit_box'
+  | 'rapid_ammo';
+
+export type IconId =
+  | 'radar'
+  | 'missile'
+  | 'flare'
+  | 'ciws'
+  | 'wingman'
+  | 'emp'
+  | 'cannon'
+  | 'pierce'
+  | 'shield'
+  | 'armor'
+  | 'graze'
+  | 'crit'
+  | 'overclock'
+  | 'stealth'
+  | 'synergy'
+  | 'flame'
+  | 'laser'
+  | 'supply'
+  | 'reroll'
+  | 'medal'
+  | 'codex'
+  | 'hangar'
+  | 'logs'
+  | 'save'
+  | 'settings'
+  | 'sound_on'
+  | 'sound_off'
+  | 'pause'
+  | 'play'
+  | 'lock'
+  | 'skull'
+  | 'bolt'
+  | 'crosshair'
+  | 'trophy'
+  | 'calendar'
+  | 'infinity'
+  | 'jet'
+  | 'warning'
+  | 'repair'
+  | 'copy'
+  | 'download'
+  | 'upload'
+  | 'folder';
 
 export type BadgeTag =
   | '锁定'
@@ -18,7 +124,35 @@ export type BadgeTag =
   | '隐身'
   | '超频'
   | '暴击'
-  | '主炮';
+  | '主炮'
+  | '电子战'
+  | '黑市'
+  | '激光'
+  | '燃烧'
+  | '补给'
+  | '协同';
+
+export type OverdriveSignatureId =
+  | 'phantom_salvo'
+  | 'cobra_frenzy'
+  | 'rail_sweep'
+  | 'carpet_barrage'
+  | 'ew_domain'
+  | 'missile_storm'
+  | 'ghost_bullet_time'
+  | 'tls_judgment';
+
+export interface LiverySpec {
+  id: LiveryId;
+  name: string;
+  code: string;
+  accent: string;
+  filterCss: string;
+  canvasTint?: string;
+  stripeColor?: string;
+  unlockCost: number;
+  unlockHint: string;
+}
 
 export interface JetSpec {
   id: JetId;
@@ -26,25 +160,38 @@ export interface JetSpec {
   name: string;
   role: string;
   callsign: string;
+  squadron: string;
   accent: string;
   unlockCost: number;
+  unlockRequirement?: string;
   summary: string;
   traits: string[];
+  stats: {
+    mobility: number;
+    firepower: number;
+    radar: number;
+    survival: number;
+  };
+  overdriveId: OverdriveSignatureId;
+  overdriveName: string;
+  overdriveDesc: string;
+  weaponStyle: 'autocannon' | 'heavy_vulcan' | 'rail_dart' | 'cluster_cannon' | 'ew_pulse' | 'twin_laser' | 'tls_beam';
   baseHull: number;
   baseShield: number;
   speed: number;
   hitboxRadius: number;
   cannonDamage: number;
-  cannonRate: number; // shots per second
-  cannonSpread: number; // barrel count
+  cannonRate: number;
+  cannonSpread: number;
   piercing: boolean;
   critChance: number;
   maxLocks: number;
-  lockSpeed: number; // locks per second
+  lockSpeed: number;
   missileDamage: number;
   flareCooldown: number;
   startingWingmen: number;
   heavyRockets: boolean;
+  ewAuraRadius?: number;
 }
 
 export interface BossPartDef {
@@ -55,7 +202,7 @@ export interface BossPartDef {
   radius: number;
   hpRatio: number;
   isCore?: boolean;
-  weaponType: 'spread' | 'missile' | 'laser' | 'burst' | 'ace';
+  weaponType: 'spread' | 'missile' | 'laser' | 'burst' | 'ace' | 'flak_sweep' | 'ecm' | 'drone_bay' | 'orbital_beam';
 }
 
 export interface TheaterSpec {
@@ -65,7 +212,9 @@ export interface TheaterSpec {
   code: string;
   altitude: string;
   weather: string;
+  weatherType: WeatherType;
   briefing: string;
+  envHazardLabel: string;
   palette: {
     baseTop: string;
     baseBottom: string;
@@ -83,6 +232,12 @@ export interface TheaterSpec {
     baseHp: number;
     width: number;
     height: number;
+    phase2Threshold: number;
+    phase3Threshold?: number;
+    introLine: string;
+    phase2Line: string;
+    phase3Line?: string;
+    defeatLine: string;
     parts: BossPartDef[];
   };
 }
@@ -90,20 +245,43 @@ export interface TheaterSpec {
 export interface UpgradeDef {
   id: string;
   name: string;
-  category: 'missile' | 'defense' | 'weapon' | 'drone' | 'overclock';
-  rarity: 'standard' | 'tactical' | 'ace' | 'overclock';
-  maxStacks: number; // 0 means uncapped (infinite overclock)
-  icon: string;
+  category: 'missile' | 'defense' | 'weapon' | 'drone' | 'ew' | 'blackmarket' | 'overclock';
+  rarity: 'standard' | 'tactical' | 'ace' | 'blackmarket' | 'overclock';
+  maxStacks: number; // 0 means uncapped
+  icon: IconId;
   badges: BadgeTag[];
   description: string;
   effects: string[];
+  synergyPartners?: string[];
   apply: (state: PlayerBuildState) => void;
 }
+
+export interface SynergyDef {
+  id: string;
+  code: string;
+  name: string;
+  icon: IconId;
+  requires: [string, string];
+  summary: string;
+  effects: string[];
+}
+
+export type HangarUpgradeKey =
+  | 'armor'
+  | 'shield'
+  | 'firepower'
+  | 'radar'
+  | 'airdropSlots'
+  | 'flareCooldown'
+  | 'rerolls'
+  | 'supplyLuck'
+  | 'overdriveDur'
+  | 'meritBoost';
 
 export interface HangarUpgradeDef {
   id: HangarUpgradeKey;
   name: string;
-  icon: string;
+  icon: IconId;
   maxLevel: number;
   baseCost: number;
   costStep: number;
@@ -113,13 +291,46 @@ export interface HangarUpgradeDef {
   perLevelLabel: (level: number) => string;
 }
 
-export type HangarUpgradeKey =
-  | 'armor'
-  | 'shield'
-  | 'firepower'
-  | 'radar'
-  | 'airdropSlots'
-  | 'flareCooldown';
+export interface MedalDef {
+  id: string;
+  code: string;
+  name: string;
+  icon: IconId;
+  tier: 'bronze' | 'silver' | 'gold' | 'ace';
+  description: string;
+  meritReward: number;
+  liveryUnlock?: { jetId: JetId; livery: LiveryId };
+}
+
+export interface DailyModifierDef {
+  id: string;
+  code: string;
+  name: string;
+  kind: 'buff' | 'hazard' | 'mixed';
+  description: string;
+}
+
+export interface DailyBriefing {
+  dateKey: string;
+  seed: number;
+  operationCode: string;
+  theaterOrder: TheaterId[];
+  modifiers: DailyModifierDef[];
+  bonusMerit: number;
+}
+
+export interface CodexEnemyEntry {
+  kind: EnemyKind;
+  spriteKey: EnemySpriteKey;
+  code: string;
+  name: string;
+  classification: string;
+  threat: 1 | 2 | 3 | 4 | 5;
+  summary: string;
+  tactics: string;
+  isBoss?: boolean;
+  bossId?: string;
+}
 
 export interface PlayerBuildState {
   maxHull: number;
@@ -130,6 +341,7 @@ export interface PlayerBuildState {
   cannonDamage: number;
   cannonRate: number;
   cannonSpread: number;
+  flankCannons: number;
   piercingLevel: number;
   critChance: number;
   critMultiplier: number;
@@ -138,15 +350,31 @@ export interface PlayerBuildState {
   missileDamage: number;
   missileBlastRadius: number;
   missileCluster: number;
+  missileSalvoBonus: number;
+  incendiaryLevel: number;
   flareCooldown: number;
   flareBlastLevel: number;
   ciwsLevel: number;
   wingmanCount: number;
+  wingmanDamageMult: number;
   empLevel: number;
+  ewSlowRadius: number;
+  ewJamResist: number;
   grazeRadiusBonus: number;
   grazeChargeBonus: number;
   grazeShieldRestore: number;
+  overdriveDuration: number;
+  overdriveChargeMult: number;
+  nanobotHealPerWave: number;
+  supplyMagnetRadius: number;
+  supplyDropMult: number;
+  meritMult: number;
+  glassCannonStacks: number;
+  stealthDodgeChance: number;
+  executeMarkLevel: number;
+  damageReduction: number;
   overclockCount: number;
+  activeSynergies: string[];
 }
 
 export interface EquippedUpgradeEntry {
@@ -154,14 +382,15 @@ export interface EquippedUpgradeEntry {
   name: string;
   count: number;
   rarity: UpgradeDef['rarity'];
-  icon: string;
+  icon: IconId;
 }
 
 export interface AwacsMessage {
   id: number;
   timeText: string;
   sender: string;
-  level: 'info' | 'warn' | 'alert' | 'ace';
+  channel: string;
+  level: 'info' | 'warn' | 'alert' | 'ace' | 'enemy' | 'synergy';
   text: string;
 }
 
@@ -170,6 +399,9 @@ export interface FlightLogEntry {
   dateIso: string;
   jetId: JetId;
   jetName: string;
+  livery?: LiveryId;
+  gameMode?: GameModeType;
+  difficulty?: DifficultyId;
   score: number;
   wave: number;
   theaterIndex: number;
@@ -183,6 +415,19 @@ export interface FlightLogEntry {
   grade: 'S+' | 'S' | 'A' | 'B' | 'C';
   meritEarned: number;
   upgrades: EquippedUpgradeEntry[];
+  synergies?: string[];
+  medalsEarned?: string[];
+}
+
+export interface UserSettings {
+  masterVolume: number; // 0..1
+  musicVolume: number; // 0..1
+  sfxVolume: number; // 0..1
+  radioVolume: number; // 0..1
+  shakeStrength: number; // 0..1
+  reduceFlashing: boolean;
+  showDamageNumbers: boolean;
+  showHudTapes: boolean;
 }
 
 export interface SaveDataV1 {
@@ -190,16 +435,30 @@ export interface SaveDataV1 {
   merit: number;
   unlockedJets: JetId[];
   selectedJet: JetId;
+  selectedLiveries: Partial<Record<JetId, LiveryId>>;
+  unlockedLiveries: string[]; // format `${jetId}:${liveryId}`
   autoSalvo: boolean;
   muted: boolean;
+  difficulty: DifficultyId;
+  gameMode: GameModeType;
   hangar: Record<HangarUpgradeKey, number>;
   bestScore: number;
   bestWave: number;
+  bestBossRushSec: number;
   campaignCleared: boolean;
+  bossRushCleared: boolean;
   totalSorties: number;
   totalKills: number;
+  totalGrazes: number;
+  totalBossKills: number;
+  unlockedMedals: string[];
+  codexKills: Record<string, number>;
+  dailyClearedDates: string[];
+  settings: UserSettings;
   flightLogs: FlightLogEntry[];
 }
+
+export type SaveData = SaveDataV1;
 
 export type GameModeState =
   | 'title'
@@ -211,7 +470,10 @@ export type GameModeState =
 
 export interface HudSnapshot {
   mode: GameModeState;
+  gameMode: GameModeType;
+  difficulty: DifficultyId;
   jetId: JetId;
+  livery: LiveryId;
   hull: number;
   maxHull: number;
   shield: number;
@@ -223,8 +485,9 @@ export interface HudSnapshot {
   maxCombo: number;
   grazeCount: number;
   kills: number;
-  overdriveCharge: number; // 0..100
+  overdriveCharge: number;
   overdriveActive: boolean;
+  overdriveName: string;
   locksCount: number;
   maxLocks: number;
   salvoCooldown: number;
@@ -234,20 +497,46 @@ export interface HudSnapshot {
   ciwsLevel: number;
   wingmanCount: number;
   autoSalvo: boolean;
+  ecmJammed: boolean;
+  rwrThreatCount: number;
+  rerollsLeft: number;
   theaterIndex: number;
   theaterName: string;
   theaterCode: string;
-  waveInTheater: number; // 1..5 (5 is Boss)
+  theaterAltitude: string;
+  waveInTheater: number;
   globalWave: number;
   endlessMode: boolean;
-  waveProgress: number; // 0..1
+  waveProgress: number;
   bossActive: boolean;
   bossName: string;
   bossCodename: string;
+  bossPhase: number;
   bossHpRatio: number;
   bossParts: Array<{ id: string; name: string; hpRatio: number; destroyed: boolean; isCore?: boolean }>;
   equippedUpgrades: EquippedUpgradeEntry[];
+  activeSynergies: string[];
   awacsFeed: AwacsMessage[];
   durationSec: number;
   fps: number;
+  dailyCode?: string;
+}
+
+export interface RunMedalContext {
+  clearedCampaign: boolean;
+  gameMode: GameModeType;
+  difficulty: DifficultyId;
+  jetId: JetId;
+  score: number;
+  wave: number;
+  kills: number;
+  maxCombo: number;
+  grazeCount: number;
+  durationSec: number;
+  bossKillsInRun: number;
+  flawlessBossKilled: boolean;
+  synergiesCount: number;
+  overclocksCount: number;
+  theatersCleared: TheaterId[];
+  save: SaveDataV1;
 }

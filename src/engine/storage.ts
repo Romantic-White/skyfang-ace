@@ -1,13 +1,19 @@
 import type {
+  DifficultyId,
   EquippedUpgradeEntry,
   FlightLogEntry,
+  GameModeType,
   HangarUpgradeKey,
+  IconId,
   JetId,
+  LiveryId,
   SaveDataV1,
   UpgradeDef,
+  UserSettings,
 } from '../types';
 import { HANGAR_UPGRADES } from '../data/hangar';
-import { JET_ORDER, JET_SPECS } from '../data/jets';
+import { JET_ORDER, JET_SPECS, LIVERY_ORDER, getLiveryKey } from '../data/jets';
+import { MEDALS } from '../data/medals';
 import { THEATERS } from '../data/theaters';
 import { AIRDROP_UPGRADES } from '../data/upgrades';
 
@@ -17,10 +23,94 @@ export const SAVE_V2_PREFIX = 'SKYFANG2:';
 const SAVE_SALT = 'SKYFANG_ACE_V010_RW_CHECKSUM';
 const SAVE_V2_SALT = 'skyfang-ace:v2:';
 const MAX_LOGS = 50;
+const MAX_DAILY_DATES = 180;
+
+const VALID_DIFFICULTIES: readonly DifficultyId[] = ['standard', 'ace', 'realistic'];
+const VALID_GAME_MODES: readonly GameModeType[] = ['campaign', 'endless', 'boss_rush', 'daily'];
+const VALID_GRADES: readonly FlightLogEntry['grade'][] = ['S+', 'S', 'A', 'B', 'C'];
+const VALID_RARITIES: readonly UpgradeDef['rarity'][] = [
+  'standard',
+  'tactical',
+  'ace',
+  'blackmarket',
+  'overclock',
+];
+
+const VALID_ICONS: ReadonlySet<IconId> = new Set<IconId>([
+  'radar',
+  'missile',
+  'flare',
+  'ciws',
+  'wingman',
+  'emp',
+  'cannon',
+  'pierce',
+  'shield',
+  'armor',
+  'graze',
+  'crit',
+  'overclock',
+  'stealth',
+  'synergy',
+  'flame',
+  'laser',
+  'supply',
+  'reroll',
+  'medal',
+  'codex',
+  'hangar',
+  'logs',
+  'save',
+  'settings',
+  'sound_on',
+  'sound_off',
+  'pause',
+  'play',
+  'lock',
+  'skull',
+  'bolt',
+  'crosshair',
+  'trophy',
+  'calendar',
+  'infinity',
+  'jet',
+  'warning',
+  'repair',
+  'copy',
+  'download',
+  'upload',
+  'folder',
+]);
 
 const UPGRADE_CATALOG = new Map<string, UpgradeDef>(
   AIRDROP_UPGRADES.map((u) => [u.id, u]),
 );
+
+const MEDAL_CATALOG = new Map(MEDALS.map((m) => [m.id, m]));
+
+export interface FlightLogRecordExtras {
+  bossKillsInRun?: number;
+  codexKillsDelta?: Record<string, number>;
+  newMedals?: string[];
+  newLiveries?: string[];
+  dailyClearedDate?: string;
+  bossRushCleared?: boolean;
+  bossRushDurationSec?: number;
+  medalBonusMerit?: number;
+}
+
+export function createDefaultSettings(): UserSettings {
+  return {
+    masterVolume: 0.8,
+    musicVolume: 0.55,
+    sfxVolume: 0.85,
+    radioVolume: 0.75,
+    shakeStrength: 0.85,
+    reduceFlashing: false,
+    showDamageNumbers: true,
+    showHudTapes: true,
+  };
+}
 
 export function createDefaultSave(): SaveDataV1 {
   return {
@@ -28,8 +118,12 @@ export function createDefaultSave(): SaveDataV1 {
     merit: 0,
     unlockedJets: ['j20'],
     selectedJet: 'j20',
+    selectedLiveries: {},
+    unlockedLiveries: [],
     autoSalvo: false,
     muted: false,
+    difficulty: 'standard',
+    gameMode: 'campaign',
     hangar: {
       armor: 0,
       shield: 0,
@@ -37,14 +131,156 @@ export function createDefaultSave(): SaveDataV1 {
       radar: 0,
       airdropSlots: 0,
       flareCooldown: 0,
+      rerolls: 0,
+      supplyLuck: 0,
+      overdriveDur: 0,
+      meritBoost: 0,
     },
     bestScore: 0,
     bestWave: 0,
+    bestBossRushSec: 0,
     campaignCleared: false,
+    bossRushCleared: false,
     totalSorties: 0,
     totalKills: 0,
+    totalGrazes: 0,
+    totalBossKills: 0,
+    unlockedMedals: [],
+    codexKills: {},
+    dailyClearedDates: [],
+    settings: createDefaultSettings(),
     flightLogs: [],
   };
+}
+
+function clampUnit(value: unknown, fallback: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(0, Math.min(1, Math.round(num * 1000) / 1000));
+}
+
+function isValidDateKey(val: unknown): val is string {
+  return typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val);
+}
+
+function isValidLiveryKey(val: unknown): val is string {
+  if (typeof val !== 'string') return false;
+  const idx = val.indexOf(':');
+  if (idx <= 0) return false;
+  const jetId = val.slice(0, idx) as JetId;
+  const liveryId = val.slice(idx + 1) as LiveryId;
+  return JET_ORDER.includes(jetId) && LIVERY_ORDER.includes(liveryId);
+}
+
+function sanitizeIcon(val: unknown, upgradeId: string): IconId {
+  if (typeof val === 'string' && VALID_ICONS.has(val as IconId)) {
+    return val as IconId;
+  }
+  return UPGRADE_CATALOG.get(upgradeId)?.icon ?? 'bolt';
+}
+
+function sanitizeRarity(val: unknown, upgradeId: string): UpgradeDef['rarity'] {
+  if (typeof val === 'string' && VALID_RARITIES.includes(val as UpgradeDef['rarity'])) {
+    return val as UpgradeDef['rarity'];
+  }
+  return UPGRADE_CATALOG.get(upgradeId)?.rarity ?? 'standard';
+}
+
+function sanitizeSettings(raw: unknown): UserSettings {
+  const def = createDefaultSettings();
+  if (!raw || typeof raw !== 'object') return def;
+  const obj = raw as Record<string, unknown>;
+  return {
+    masterVolume: clampUnit(obj.masterVolume, def.masterVolume),
+    musicVolume: clampUnit(obj.musicVolume, def.musicVolume),
+    sfxVolume: clampUnit(obj.sfxVolume, def.sfxVolume),
+    radioVolume: clampUnit(obj.radioVolume, def.radioVolume),
+    shakeStrength: clampUnit(obj.shakeStrength, def.shakeStrength),
+    reduceFlashing: typeof obj.reduceFlashing === 'boolean' ? obj.reduceFlashing : def.reduceFlashing,
+    showDamageNumbers:
+      typeof obj.showDamageNumbers === 'boolean' ? obj.showDamageNumbers : def.showDamageNumbers,
+    showHudTapes: typeof obj.showHudTapes === 'boolean' ? obj.showHudTapes : def.showHudTapes,
+  };
+}
+
+function sanitizeFlightLogEntry(raw: unknown): FlightLogEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const e = raw as Record<string, unknown>;
+  if (typeof e.score !== 'number' || !Number.isFinite(e.score)) return null;
+
+  const jetId: JetId = JET_ORDER.includes(e.jetId as JetId) ? (e.jetId as JetId) : 'j20';
+  const jetSpec = JET_SPECS[jetId];
+  const theaterIndex = Math.max(0, Math.floor(Number(e.theaterIndex) || 0));
+  const grade: FlightLogEntry['grade'] = VALID_GRADES.includes(e.grade as FlightLogEntry['grade'])
+    ? (e.grade as FlightLogEntry['grade'])
+    : 'C';
+
+  const upgrades: EquippedUpgradeEntry[] = [];
+  if (Array.isArray(e.upgrades)) {
+    for (const item of e.upgrades) {
+      if (!item || typeof item !== 'object') continue;
+      const u = item as Record<string, unknown>;
+      if (typeof u.id !== 'string' || !u.id) continue;
+      const def = UPGRADE_CATALOG.get(u.id);
+      upgrades.push({
+        id: u.id,
+        name: typeof u.name === 'string' && u.name ? u.name : (def?.name ?? u.id),
+        count: Math.max(1, Math.floor(Number(u.count) || 1)),
+        rarity: sanitizeRarity(u.rarity, u.id),
+        icon: sanitizeIcon(u.icon, u.id),
+      });
+    }
+  }
+
+  const entry: FlightLogEntry = {
+    id: typeof e.id === 'string' && e.id ? e.id : `log_${Date.now()}`,
+    dateIso: typeof e.dateIso === 'string' && e.dateIso ? e.dateIso : new Date().toISOString(),
+    jetId,
+    jetName:
+      typeof e.jetName === 'string' && e.jetName
+        ? e.jetName
+        : `${jetSpec.code} ${jetSpec.name}`,
+    score: Math.max(0, Math.floor(e.score)),
+    wave: Math.max(1, Math.floor(Number(e.wave) || 1)),
+    theaterIndex,
+    theaterName:
+      typeof e.theaterName === 'string' && e.theaterName
+        ? e.theaterName
+        : (THEATERS[theaterIndex]?.name ?? THEATERS[0].name),
+    kills: Math.max(0, Math.floor(Number(e.kills) || 0)),
+    maxCombo: Math.max(0, Math.floor(Number(e.maxCombo) || 0)),
+    grazeCount: Math.max(0, Math.floor(Number(e.grazeCount) || 0)),
+    durationSec: Math.max(0, Number(e.durationSec) || 0),
+    clearedCampaign: Boolean(e.clearedCampaign),
+    endlessMode: Boolean(e.endlessMode),
+    grade,
+    meritEarned: Math.max(0, Math.floor(Number(e.meritEarned) || 0)),
+    upgrades,
+  };
+
+  if (typeof e.livery === 'string' && LIVERY_ORDER.includes(e.livery as LiveryId)) {
+    entry.livery = e.livery as LiveryId;
+  }
+  if (typeof e.gameMode === 'string' && VALID_GAME_MODES.includes(e.gameMode as GameModeType)) {
+    entry.gameMode = e.gameMode as GameModeType;
+  }
+  if (typeof e.difficulty === 'string' && VALID_DIFFICULTIES.includes(e.difficulty as DifficultyId)) {
+    entry.difficulty = e.difficulty as DifficultyId;
+  }
+  if (Array.isArray(e.synergies)) {
+    const cleanSynergies = Array.from(
+      new Set(e.synergies.filter((s): s is string => typeof s === 'string' && s.length > 0)),
+    );
+    if (cleanSynergies.length > 0) entry.synergies = cleanSynergies;
+  }
+  if (Array.isArray(e.medalsEarned)) {
+    const cleanMedals = Array.from(
+      new Set(e.medalsEarned.filter((m): m is string => typeof m === 'string' && m.length > 0)),
+    );
+    if (cleanMedals.length > 0) entry.medalsEarned = cleanMedals;
+  }
+
+  return entry;
 }
 
 function fnv1a32(input: string): string {
@@ -189,6 +425,9 @@ interface SlimFlightLog {
   d: number | string;
   j: JetId;
   jn?: string;
+  lv?: LiveryId;
+  gm?: GameModeType;
+  df?: DifficultyId;
   s: number;
   w: number;
   ti: number;
@@ -202,6 +441,19 @@ interface SlimFlightLog {
   g: FlightLogEntry['grade'];
   me: number;
   u?: SlimUpgrade[];
+  sy?: string[];
+  md?: string[];
+}
+
+interface SlimSettings {
+  mv?: number;
+  uv?: number;
+  sv?: number;
+  rv?: number;
+  sh?: number;
+  rf?: 0 | 1;
+  dn?: 0 | 1;
+  ht?: 0 | 1;
 }
 
 interface SlimSkyfangV2 {
@@ -209,14 +461,26 @@ interface SlimSkyfangV2 {
   m?: number;
   uj?: JetId[];
   sj?: JetId;
+  sl?: Partial<Record<JetId, LiveryId>>;
+  ul?: string[];
   as?: 1;
   mu?: 1;
+  df?: DifficultyId;
+  gm?: GameModeType;
   h?: Record<string, number>;
   bs?: number;
   bw?: number;
+  bbr?: number;
   cc?: 1;
+  brc?: 1;
   ts?: number;
   tk?: number;
+  tg?: number;
+  tbk?: number;
+  um?: string[];
+  ck?: Record<string, number>;
+  dc?: string[];
+  st?: SlimSettings;
   fl?: SlimFlightLog[];
 }
 
@@ -227,8 +491,18 @@ function slimSaveForV2(save: SaveDataV1): SlimSkyfangV2 {
     slim.uj = save.unlockedJets;
   }
   if (save.selectedJet !== 'j20') slim.sj = save.selectedJet;
+
+  const sl: Partial<Record<JetId, LiveryId>> = {};
+  for (const [k, v] of Object.entries(save.selectedLiveries)) {
+    if (v && v !== 'standard') sl[k as JetId] = v;
+  }
+  if (Object.keys(sl).length > 0) slim.sl = sl;
+  if (save.unlockedLiveries.length > 0) slim.ul = save.unlockedLiveries;
+
   if (save.autoSalvo) slim.as = 1;
   if (save.muted) slim.mu = 1;
+  if (save.difficulty !== 'standard') slim.df = save.difficulty;
+  if (save.gameMode !== 'campaign') slim.gm = save.gameMode;
 
   const h: Record<string, number> = {};
   for (const [k, lv] of Object.entries(save.hangar)) {
@@ -238,9 +512,39 @@ function slimSaveForV2(save: SaveDataV1): SlimSkyfangV2 {
 
   if (save.bestScore > 0) slim.bs = save.bestScore;
   if (save.bestWave > 0) slim.bw = save.bestWave;
+  if (save.bestBossRushSec > 0) slim.bbr = Math.round(save.bestBossRushSec * 100) / 100;
   if (save.campaignCleared) slim.cc = 1;
+  if (save.bossRushCleared) slim.brc = 1;
   if (save.totalSorties > 0) slim.ts = save.totalSorties;
   if (save.totalKills > 0) slim.tk = save.totalKills;
+  if (save.totalGrazes > 0) slim.tg = save.totalGrazes;
+  if (save.totalBossKills > 0) slim.tbk = save.totalBossKills;
+  if (save.unlockedMedals.length > 0) slim.um = save.unlockedMedals;
+
+  const ck: Record<string, number> = {};
+  for (const [k, count] of Object.entries(save.codexKills)) {
+    if (typeof count === 'number' && count > 0) ck[k] = Math.floor(count);
+  }
+  if (Object.keys(ck).length > 0) slim.ck = ck;
+  if (save.dailyClearedDates.length > 0) slim.dc = save.dailyClearedDates;
+
+  const defSettings = createDefaultSettings();
+  const st: SlimSettings = {};
+  if (save.settings.masterVolume !== defSettings.masterVolume) st.mv = save.settings.masterVolume;
+  if (save.settings.musicVolume !== defSettings.musicVolume) st.uv = save.settings.musicVolume;
+  if (save.settings.sfxVolume !== defSettings.sfxVolume) st.sv = save.settings.sfxVolume;
+  if (save.settings.radioVolume !== defSettings.radioVolume) st.rv = save.settings.radioVolume;
+  if (save.settings.shakeStrength !== defSettings.shakeStrength) st.sh = save.settings.shakeStrength;
+  if (save.settings.reduceFlashing !== defSettings.reduceFlashing) {
+    st.rf = save.settings.reduceFlashing ? 1 : 0;
+  }
+  if (save.settings.showDamageNumbers !== defSettings.showDamageNumbers) {
+    st.dn = save.settings.showDamageNumbers ? 1 : 0;
+  }
+  if (save.settings.showHudTapes !== defSettings.showHudTapes) {
+    st.ht = save.settings.showHudTapes ? 1 : 0;
+  }
+  if (Object.keys(st).length > 0) slim.st = st;
 
   if (save.flightLogs.length > 0) {
     slim.fl = save.flightLogs.map((log): SlimFlightLog => {
@@ -253,7 +557,7 @@ function slimSaveForV2(save: SaveDataV1): SlimSkyfangV2 {
       const defaultJetName = jetSpec ? `${jetSpec.code} ${jetSpec.name}` : '';
       const defaultTheaterName = THEATERS[log.theaterIndex]?.name ?? '';
 
-      const sl: SlimFlightLog = {
+      const slLog: SlimFlightLog = {
         id: log.id,
         d: compactDate,
         j: log.jetId,
@@ -267,12 +571,15 @@ function slimSaveForV2(save: SaveDataV1): SlimSkyfangV2 {
         g: log.grade,
         me: log.meritEarned,
       };
-      if (log.jetName !== defaultJetName) sl.jn = log.jetName;
-      if (log.theaterName !== defaultTheaterName) sl.tn = log.theaterName;
-      if (log.clearedCampaign) sl.cc = 1;
-      if (log.endlessMode) sl.em = 1;
+      if (log.jetName !== defaultJetName) slLog.jn = log.jetName;
+      if (log.theaterName !== defaultTheaterName) slLog.tn = log.theaterName;
+      if (log.livery && log.livery !== 'standard') slLog.lv = log.livery;
+      if (log.gameMode && log.gameMode !== 'campaign') slLog.gm = log.gameMode;
+      if (log.difficulty && log.difficulty !== 'standard') slLog.df = log.difficulty;
+      if (log.clearedCampaign) slLog.cc = 1;
+      if (log.endlessMode) slLog.em = 1;
       if (log.upgrades.length > 0) {
-        sl.u = log.upgrades.map((u): SlimUpgrade => {
+        slLog.u = log.upgrades.map((u): SlimUpgrade => {
           const def = UPGRADE_CATALOG.get(u.id);
           if (def && def.name === u.name && def.rarity === u.rarity && def.icon === u.icon) {
             return [u.id, u.count];
@@ -280,7 +587,9 @@ function slimSaveForV2(save: SaveDataV1): SlimSkyfangV2 {
           return [u.id, u.count, u.name, u.rarity, u.icon];
         });
       }
-      return sl;
+      if (log.synergies && log.synergies.length > 0) slLog.sy = log.synergies;
+      if (log.medalsEarned && log.medalsEarned.length > 0) slLog.md = log.medalsEarned;
+      return slLog;
     });
   }
 
@@ -317,13 +626,13 @@ function expandV2Save(raw: unknown): SaveDataV1 | null {
             id: su[0],
             count: Math.max(1, Math.floor(su[1])),
             name: typeof su[2] === 'string' ? su[2] : (def?.name ?? su[0]),
-            rarity: (su[3] ?? def?.rarity ?? 'standard') as UpgradeDef['rarity'],
-            icon: typeof su[4] === 'string' ? su[4] : (def?.icon ?? '◆'),
+            rarity: sanitizeRarity(su[3], su[0]),
+            icon: sanitizeIcon(su[4], su[0]),
           });
         }
       }
 
-      flightLogs.push({
+      const logEntry: FlightLogEntry = {
         id: String(item.id ?? ''),
         dateIso,
         jetId,
@@ -341,26 +650,59 @@ function expandV2Save(raw: unknown): SaveDataV1 | null {
         durationSec: Math.max(0, Number(item.dur) || 0),
         clearedCampaign: item.cc === 1,
         endlessMode: item.em === 1,
-        grade: item.g ?? 'C',
+        grade: VALID_GRADES.includes(item.g as FlightLogEntry['grade']) ? item.g : 'C',
         meritEarned: Math.max(0, Math.floor(Number(item.me) || 0)),
         upgrades,
-      });
+      };
+
+      if (item.lv) logEntry.livery = item.lv;
+      if (item.gm) logEntry.gameMode = item.gm;
+      if (item.df) logEntry.difficulty = item.df;
+      if (Array.isArray(item.sy) && item.sy.length > 0) logEntry.synergies = item.sy;
+      if (Array.isArray(item.md) && item.md.length > 0) logEntry.medalsEarned = item.md;
+
+      flightLogs.push(logEntry);
     }
   }
+
+  const defSettings = createDefaultSettings();
+  const st = s.st;
+  const expandedSettings: UserSettings = {
+    masterVolume: st?.mv ?? defSettings.masterVolume,
+    musicVolume: st?.uv ?? defSettings.musicVolume,
+    sfxVolume: st?.sv ?? defSettings.sfxVolume,
+    radioVolume: st?.rv ?? defSettings.radioVolume,
+    shakeStrength: st?.sh ?? defSettings.shakeStrength,
+    reduceFlashing: st?.rf !== undefined ? st.rf === 1 : defSettings.reduceFlashing,
+    showDamageNumbers: st?.dn !== undefined ? st.dn === 1 : defSettings.showDamageNumbers,
+    showHudTapes: st?.ht !== undefined ? st.ht === 1 : defSettings.showHudTapes,
+  };
 
   return sanitizeSave({
     version: 1,
     merit: s.m ?? 0,
     unlockedJets: s.uj ?? ['j20'],
     selectedJet: s.sj ?? 'j20',
+    selectedLiveries: s.sl ?? {},
+    unlockedLiveries: s.ul ?? [],
     autoSalvo: s.as === 1,
     muted: s.mu === 1,
+    difficulty: s.df ?? 'standard',
+    gameMode: s.gm ?? 'campaign',
     hangar: s.h ?? {},
     bestScore: s.bs ?? 0,
     bestWave: s.bw ?? 0,
+    bestBossRushSec: s.bbr ?? 0,
     campaignCleared: s.cc === 1,
+    bossRushCleared: s.brc === 1,
     totalSorties: s.ts ?? 0,
     totalKills: s.tk ?? 0,
+    totalGrazes: s.tg ?? 0,
+    totalBossKills: s.tbk ?? 0,
+    unlockedMedals: s.um ?? [],
+    codexKills: s.ck ?? {},
+    dailyClearedDates: s.dc ?? [],
+    settings: expandedSettings,
     flightLogs,
   });
 }
@@ -374,11 +716,38 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
     ? obj.unlockedJets.filter((x): x is JetId => JET_ORDER.includes(x as JetId))
     : ['j20'];
   if (!unlocked.includes('j20')) unlocked.unshift('j20');
+  const uniqueUnlockedJets = Array.from(new Set(unlocked));
 
   const selectedJet =
-    typeof obj.selectedJet === 'string' && unlocked.includes(obj.selectedJet as JetId)
+    typeof obj.selectedJet === 'string' && uniqueUnlockedJets.includes(obj.selectedJet as JetId)
       ? (obj.selectedJet as JetId)
       : 'j20';
+
+  const unlockedLiveries = Array.isArray(obj.unlockedLiveries)
+    ? Array.from(new Set(obj.unlockedLiveries.filter(isValidLiveryKey)))
+    : [];
+  const unlockedLiverySet = new Set(unlockedLiveries);
+
+  const selectedLiveries: Partial<Record<JetId, LiveryId>> = {};
+  if (obj.selectedLiveries && typeof obj.selectedLiveries === 'object') {
+    for (const [k, v] of Object.entries(obj.selectedLiveries as Record<string, unknown>)) {
+      if (!JET_ORDER.includes(k as JetId)) continue;
+      if (typeof v !== 'string' || !LIVERY_ORDER.includes(v as LiveryId)) continue;
+      const jetId = k as JetId;
+      const liveryId = v as LiveryId;
+      if (liveryId === 'standard' || unlockedLiverySet.has(getLiveryKey(jetId, liveryId))) {
+        selectedLiveries[jetId] = liveryId;
+      }
+    }
+  }
+
+  const difficulty: DifficultyId = VALID_DIFFICULTIES.includes(obj.difficulty as DifficultyId)
+    ? (obj.difficulty as DifficultyId)
+    : 'standard';
+
+  const gameMode: GameModeType = VALID_GAME_MODES.includes(obj.gameMode as GameModeType)
+    ? (obj.gameMode as GameModeType)
+    : 'campaign';
 
   const hangar: Record<HangarUpgradeKey, number> = { ...def.hangar };
   if (obj.hangar && typeof obj.hangar === 'object') {
@@ -391,25 +760,72 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
     }
   }
 
-  const flightLogs: FlightLogEntry[] = Array.isArray(obj.flightLogs)
-    ? obj.flightLogs
-        .filter((e): e is FlightLogEntry => !!e && typeof e === 'object' && typeof (e as FlightLogEntry).score === 'number')
-        .slice(0, MAX_LOGS)
+  const bestBossRushNum = Number(obj.bestBossRushSec);
+  const bestBossRushSec =
+    Number.isFinite(bestBossRushNum) && bestBossRushNum > 0
+      ? Math.round(bestBossRushNum * 100) / 100
+      : 0;
+
+  const unlockedMedals = Array.isArray(obj.unlockedMedals)
+    ? Array.from(
+        new Set(
+          obj.unlockedMedals.filter(
+            (id): id is string =>
+              typeof id === 'string' &&
+              id.length > 0 &&
+              (MEDAL_CATALOG.size === 0 || MEDAL_CATALOG.has(id)),
+          ),
+        ),
+      )
     : [];
+
+  const codexKills: Record<string, number> = {};
+  if (obj.codexKills && typeof obj.codexKills === 'object') {
+    for (const [k, v] of Object.entries(obj.codexKills as Record<string, unknown>)) {
+      if (!k) continue;
+      const n = Math.floor(Number(v) || 0);
+      if (n > 0) codexKills[k] = n;
+    }
+  }
+
+  const dailyClearedDates = Array.isArray(obj.dailyClearedDates)
+    ? Array.from(new Set(obj.dailyClearedDates.filter(isValidDateKey))).slice(-MAX_DAILY_DATES)
+    : [];
+
+  const flightLogs: FlightLogEntry[] = [];
+  if (Array.isArray(obj.flightLogs)) {
+    for (const rawLog of obj.flightLogs) {
+      const cleaned = sanitizeFlightLogEntry(rawLog);
+      if (cleaned) flightLogs.push(cleaned);
+      if (flightLogs.length >= MAX_LOGS) break;
+    }
+  }
 
   return {
     version: 1,
     merit: Math.max(0, Math.floor(Number(obj.merit) || 0)),
-    unlockedJets: Array.from(new Set(unlocked)),
+    unlockedJets: uniqueUnlockedJets,
     selectedJet,
+    selectedLiveries,
+    unlockedLiveries,
     autoSalvo: Boolean(obj.autoSalvo),
     muted: Boolean(obj.muted),
+    difficulty,
+    gameMode,
     hangar,
     bestScore: Math.max(0, Math.floor(Number(obj.bestScore) || 0)),
     bestWave: Math.max(0, Math.floor(Number(obj.bestWave) || 0)),
+    bestBossRushSec,
     campaignCleared: Boolean(obj.campaignCleared),
+    bossRushCleared: Boolean(obj.bossRushCleared),
     totalSorties: Math.max(0, Math.floor(Number(obj.totalSorties) || 0)),
     totalKills: Math.max(0, Math.floor(Number(obj.totalKills) || 0)),
+    totalGrazes: Math.max(0, Math.floor(Number(obj.totalGrazes) || 0)),
+    totalBossKills: Math.max(0, Math.floor(Number(obj.totalBossKills) || 0)),
+    unlockedMedals,
+    codexKills,
+    dailyClearedDates,
+    settings: sanitizeSettings(obj.settings),
     flightLogs,
   };
 }
@@ -432,16 +848,101 @@ export function persistSave(save: SaveDataV1): void {
   }
 }
 
-export function recordFlightLog(save: SaveDataV1, entry: FlightLogEntry): SaveDataV1 {
+export function recordFlightLog(
+  save: SaveDataV1,
+  entry: FlightLogEntry,
+  extras?: FlightLogRecordExtras,
+): SaveDataV1 {
+  const existingMedalSet = new Set(save.unlockedMedals);
+  const candidateMedals = [
+    ...(extras?.newMedals ?? []),
+    ...(entry.medalsEarned ?? []),
+  ];
+  const newlyUnlockedMedals: string[] = [];
+  const nextLiverySet = new Set(save.unlockedLiveries);
+  let autoMedalBonusMerit = 0;
+
+  for (const medalId of candidateMedals) {
+    if (!medalId || existingMedalSet.has(medalId)) continue;
+    existingMedalSet.add(medalId);
+    newlyUnlockedMedals.push(medalId);
+
+    const def = MEDAL_CATALOG.get(medalId);
+    if (def) {
+      autoMedalBonusMerit += Math.max(0, Math.floor(def.meritReward));
+      if (def.liveryUnlock) {
+        nextLiverySet.add(getLiveryKey(def.liveryUnlock.jetId, def.liveryUnlock.livery));
+      }
+    }
+  }
+
+  if (extras?.newLiveries) {
+    for (const key of extras.newLiveries) {
+      if (isValidLiveryKey(key)) nextLiverySet.add(key);
+    }
+  }
+
+  const medalBonusMerit =
+    extras?.medalBonusMerit !== undefined
+      ? Math.max(0, Math.floor(extras.medalBonusMerit))
+      : autoMedalBonusMerit;
+
+  const nextCodexKills: Record<string, number> = { ...save.codexKills };
+  if (extras?.codexKillsDelta) {
+    for (const [k, delta] of Object.entries(extras.codexKillsDelta)) {
+      const add = Math.max(0, Math.floor(delta));
+      if (k && add > 0) {
+        nextCodexKills[k] = (nextCodexKills[k] ?? 0) + add;
+      }
+    }
+  }
+
+  const isBossRushClear =
+    Boolean(extras?.bossRushCleared) ||
+    (entry.gameMode === 'boss_rush' && entry.clearedCampaign);
+  const bossRushSec = extras?.bossRushDurationSec ?? entry.durationSec;
+  let nextBestBossRushSec = save.bestBossRushSec;
+  if (isBossRushClear && Number.isFinite(bossRushSec) && bossRushSec > 0) {
+    const rounded = Math.round(bossRushSec * 100) / 100;
+    nextBestBossRushSec =
+      nextBestBossRushSec > 0 ? Math.min(nextBestBossRushSec, rounded) : rounded;
+  }
+
+  const nextDailyDates = [...save.dailyClearedDates];
+  const dailyDateCandidate =
+    extras?.dailyClearedDate ??
+    (entry.gameMode === 'daily' && entry.clearedCampaign ? entry.dateIso.slice(0, 10) : undefined);
+  if (isValidDateKey(dailyDateCandidate) && !nextDailyDates.includes(dailyDateCandidate)) {
+    nextDailyDates.push(dailyDateCandidate);
+  }
+
+  const isCampaignClear =
+    entry.clearedCampaign &&
+    entry.gameMode !== 'boss_rush' &&
+    entry.gameMode !== 'daily';
+
+  const storedEntry: FlightLogEntry =
+    newlyUnlockedMedals.length > 0 && (!entry.medalsEarned || entry.medalsEarned.length === 0)
+      ? { ...entry, medalsEarned: newlyUnlockedMedals }
+      : entry;
+
   const next: SaveDataV1 = {
     ...save,
-    merit: save.merit + entry.meritEarned,
-    bestScore: Math.max(save.bestScore, entry.score),
-    bestWave: Math.max(save.bestWave, entry.wave),
-    campaignCleared: save.campaignCleared || entry.clearedCampaign,
+    merit: save.merit + Math.max(0, Math.floor(entry.meritEarned)) + medalBonusMerit,
+    unlockedLiveries: Array.from(nextLiverySet),
+    bestScore: Math.max(save.bestScore, Math.floor(entry.score)),
+    bestWave: Math.max(save.bestWave, Math.floor(entry.wave)),
+    bestBossRushSec: nextBestBossRushSec,
+    campaignCleared: save.campaignCleared || isCampaignClear,
+    bossRushCleared: save.bossRushCleared || isBossRushClear,
     totalSorties: save.totalSorties + 1,
-    totalKills: save.totalKills + entry.kills,
-    flightLogs: [entry, ...save.flightLogs]
+    totalKills: save.totalKills + Math.max(0, Math.floor(entry.kills)),
+    totalGrazes: save.totalGrazes + Math.max(0, Math.floor(entry.grazeCount)),
+    totalBossKills: save.totalBossKills + Math.max(0, Math.floor(extras?.bossKillsInRun ?? 0)),
+    unlockedMedals: Array.from(existingMedalSet),
+    codexKills: nextCodexKills,
+    dailyClearedDates: nextDailyDates.slice(-MAX_DAILY_DATES),
+    flightLogs: [storedEntry, ...save.flightLogs]
       .sort((a, b) => b.score - a.score)
       .slice(0, MAX_LOGS),
   };
@@ -451,14 +952,35 @@ export function recordFlightLog(save: SaveDataV1, entry: FlightLogEntry): SaveDa
 
 export function commitAbortedSortie(
   save: SaveDataV1,
-  summary: { meritEarned: number; score: number; wave: number; kills: number },
+  summary: {
+    meritEarned: number;
+    score: number;
+    wave: number;
+    kills: number;
+    grazeCount?: number;
+    bossKills?: number;
+    codexKillsDelta?: Record<string, number>;
+  },
 ): SaveDataV1 {
+  const nextCodexKills: Record<string, number> = { ...save.codexKills };
+  if (summary.codexKillsDelta) {
+    for (const [k, delta] of Object.entries(summary.codexKillsDelta)) {
+      const add = Math.max(0, Math.floor(delta));
+      if (k && add > 0) {
+        nextCodexKills[k] = (nextCodexKills[k] ?? 0) + add;
+      }
+    }
+  }
+
   const next: SaveDataV1 = {
     ...save,
     merit: save.merit + Math.max(0, Math.floor(summary.meritEarned)),
     bestScore: Math.max(save.bestScore, Math.floor(summary.score)),
     bestWave: Math.max(save.bestWave, Math.floor(summary.wave)),
     totalKills: save.totalKills + Math.max(0, Math.floor(summary.kills)),
+    totalGrazes: save.totalGrazes + Math.max(0, Math.floor(summary.grazeCount ?? 0)),
+    totalBossKills: save.totalBossKills + Math.max(0, Math.floor(summary.bossKills ?? 0)),
+    codexKills: nextCodexKills,
   };
   persistSave(next);
   return next;
@@ -599,7 +1121,7 @@ export function exportSaveJson(save: SaveDataV1): string {
   return JSON.stringify(
     {
       game: 'skyfang-ace',
-      version: 'v0.1.1',
+      version: 'v1.0.0',
       author: 'Romantic-White',
       exportedAt: new Date().toISOString(),
       code,
@@ -614,7 +1136,7 @@ export async function exportSaveJsonAsync(save: SaveDataV1): Promise<string> {
   return JSON.stringify(
     {
       game: 'skyfang-ace',
-      version: 'v0.1.1',
+      version: 'v1.0.0',
       author: 'Romantic-White',
       exportedAt: new Date().toISOString(),
       code,

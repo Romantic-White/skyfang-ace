@@ -1,20 +1,26 @@
 import type { BadgeTag } from '../types';
 
 const BADGE_CLASS_MAP: Record<BadgeTag, string> = {
-  锁定: 'badge-cyan',
-  齐射: 'badge-cyan',
-  热焰弹: 'badge-amber',
-  近防拦截: 'badge-emerald',
-  擦弹: 'badge-sky',
-  护盾: 'badge-sky',
-  装甲: 'badge-slate',
-  僚机: 'badge-violet',
-  电磁脉冲: 'badge-indigo',
-  穿甲: 'badge-cyan',
-  隐身: 'badge-violet',
-  超频: 'badge-gold',
-  暴击: 'badge-crimson',
-  主炮: 'badge-amber',
+  锁定: 'tag-hud',
+  齐射: 'tag-hud',
+  穿甲: 'tag-hud',
+  近防拦截: 'tag-hud',
+  协同: 'tag-gold',
+  超频: 'tag-gold',
+  热焰弹: 'tag-amber',
+  主炮: 'tag-amber',
+  燃烧: 'tag-amber',
+  补给: 'tag-amber',
+  护盾: 'tag-ice',
+  擦弹: 'tag-ice',
+  电磁脉冲: 'tag-ice',
+  电子战: 'tag-ice',
+  激光: 'tag-ice',
+  装甲: 'tag-steel',
+  僚机: 'tag-steel',
+  隐身: 'tag-steel',
+  暴击: 'tag-red',
+  黑市: 'tag-red',
 };
 
 export function escapeHtml(raw: string): string {
@@ -27,14 +33,13 @@ export function escapeHtml(raw: string): string {
 
 export function renderRichCopy(text: string): string {
   const safe = escapeHtml(text);
-  // Highlight numeric bonuses & multipliers first (before injecting HTML tags)
   const withNums = safe.replace(
-    /([+\-×]\d+(?:\.\d+)?%?(?:px)?|\b\d+(?:\.\d+)?(?:%|°|px|目标|架|路|选\s*1|次|秒))/g,
+    /([+\-×]\d+(?:\.\d+)?%?(?:px|s|秒)?|\b\d+(?:\.\d+)?(?:%|°|px|目标|架|路|选\s*1|次|秒|阶段|波|倍))/g,
     '<strong class="num-hl">$1</strong>',
   );
   return withNums.replace(/\[([^\]]+)\]/g, (_match, tag: string) => {
-    const cls = BADGE_CLASS_MAP[tag as BadgeTag] ?? 'badge-cyan';
-    return `<span class="kw-badge ${cls}">${tag}</span>`;
+    const cls = BADGE_CLASS_MAP[tag as BadgeTag] ?? 'tag-steel';
+    return `<span class="tac-tag ${cls}">${tag}</span>`;
   });
 }
 
@@ -45,8 +50,8 @@ export function renderEffectList(lines: string[], compact = false): string {
 }
 
 export function renderBadgeChip(tag: BadgeTag): string {
-  const cls = BADGE_CLASS_MAP[tag] ?? 'badge-cyan';
-  return `<span class="kw-badge ${cls}">${tag}</span>`;
+  const cls = BADGE_CLASS_MAP[tag] ?? 'tag-steel';
+  return `<span class="tac-tag ${cls}">${tag}</span>`;
 }
 
 export function formatDuration(sec: number): string {

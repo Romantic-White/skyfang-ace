@@ -1,225 +1,86 @@
 import type {
   AwacsMessage,
-  EnemySpriteKey,
+  DailyBriefing,
+  DifficultyId,
   EquippedUpgradeEntry,
   FlightLogEntry,
   GameModeState,
+  GameModeType,
   HudSnapshot,
   JetId,
+  LiveryId,
+  MedalDef,
+  PickupKind,
   PlayerBuildState,
+  RunMedalContext,
   SaveDataV1,
+  TheaterId,
+  TheaterSpec,
   UpgradeDef,
+  UserSettings,
 } from '../types';
-import { JET_SPECS } from '../data/jets';
-import { THEATERS } from '../data/theaters';
-import { AIRDROP_UPGRADES } from '../data/upgrades';
-import { assetManager } from './assets';
-import { audio } from './audio';
+import { JET_SPECS, getLiveryKey } from '../data/jets';
+import { THEATERS, getTheaterById } from '../data/theaters';
+import { getActiveSynergies } from '../data/synergies';
+import { buildWaveSchedule, type WaveSpawnEvent } from '../data/waves';
+import { createSeededRng, getTodayDailyBriefing } from '../data/daily';
+import { evaluateRunMedals } from '../data/medals';
+import { pickRadioLine, type RadioLine } from '../data/radio';
+import { audio, type CannonSoundStyle } from './audio';
+import { GameFeelController } from './feel';
+import { WeatherSystem } from './weather';
+import type { FlightLogRecordExtras } from './storage';
+import {
+  DIFFICULTY_CONFIGS,
+  PLAYFIELD_W,
+  type AirdropPromptPayload,
+  type BossPartState,
+  type BurnZone,
+  type CombatRenderContext,
+  type CruiseTelegraph,
+  type DifficultyConfig,
+  type EnemyBullet,
+  type EnemyEntity,
+  type ExecuteMarkState,
+  type Flare,
+  type GameCallbacks,
+  type HomingMissile,
+  type LaserBeam,
+  type LockEntry,
+  type PickupEntity,
+  type PlayerBullet,
+  type RunFinishPayload,
+  type WarningTelegraph,
+} from './combatTypes';
+import { CombatVfxSystem } from './combatVfx';
+import {
+  BASE_SALVO_COOLDOWN,
+  applyDailyBuildModifiers,
+  computeInitialBuild,
+  computeRunGrade,
+  rollAirdropChoices,
+  rollDroppedPickupKind,
+} from './loadoutSystem';
+import { CombatInputController } from './inputController';
+import {
+  stepSignatureOverdrive,
+  triggerSignatureOverdriveStart,
+  type OverdriveHost,
+  type OverdriveState,
+} from './overdriveSystem';
+import {
+  checkBossPhaseTransition,
+  createBossEntity,
+  createEnemyEntity,
+  getBossPartPosition,
+  updateBossEntity,
+  updateNonBossEnemy,
+  type EnemyBehaviorCallbacks,
+} from './enemyBehaviors';
+import { renderCombatFrame } from './combatRenderer';
 
-export const PLAYFIELD_W = 560;
-
-interface PlayerBullet {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  damage: number;
-  pierceLeft: number;
-  crit: boolean;
-  isWingman?: boolean;
-  hitIds: Set<number>;
-}
-
-interface MuzzleFlash {
-  x: number;
-  y: number;
-  life: number;
-  maxLife: number;
-  length: number;
-}
-
-interface SmokeTrailPoint {
-  x: number;
-  y: number;
-  age: number;
-}
-
-interface LingeringSmokeRibbon {
-  pts: SmokeTrailPoint[];
-  maxAge: number;
-  baseWidth: number;
-}
-
-interface HomingMissile {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  speed: number;
-  damage: number;
-  blastRadius: number;
-  targetEnemyId: number;
-  targetPartId?: string;
-  life: number;
-  trail: SmokeTrailPoint[];
-  cluster: number;
-}
-
-interface EnemyBullet {
-  id: number;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  radius: number;
-  damage: number;
-  kind: 'tracer' | 'flak' | 'missile';
-  luredByFlareId?: number;
-  speed?: number;
-  life: number;
-  trail?: SmokeTrailPoint[];
-  grazed: boolean;
-}
-
-interface Flare {
-  id: number;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  life: number;
-  maxLife: number;
-  smokeAccum: number;
-  blastPending: boolean;
-}
-
-interface WarningTelegraph {
-  id: number;
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  width: number;
-  timer: number;
-  duration: number;
-  color: string;
-  ownerId: number;
-}
-
-interface LaserBeam {
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  width: number;
-  life: number;
-  maxLife: number;
-  color: string;
-  damageTick: number;
-}
-
-interface CiwsBurst {
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  life: number;
-}
-
-interface DebrisPiece {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  angle: number;
-  vAngle: number;
-  size: number;
-  life: number;
-  maxLife: number;
-  smokeAccum: number;
-  burning: boolean;
-}
-
-interface Particle {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  size: number;
-  endSize: number;
-  life: number;
-  maxLife: number;
-  color: string;
-  kind: 'shrapnel' | 'smoke' | 'fireball' | 'flash' | 'missile_smoke' | 'graze_arc';
-  hotBiasX?: number;
-  hotBiasY?: number;
-}
-
-interface CloudInstance {
-  x: number;
-  y: number;
-  scale: number;
-  speed: number;
-  alpha: number;
-  spriteIndex: number;
-  layer: 'mid' | 'fore';
-  flipX: boolean;
-}
-
-interface BossPartState {
-  id: string;
-  name: string;
-  offsetX: number;
-  offsetY: number;
-  radius: number;
-  hp: number;
-  maxHp: number;
-  destroyed: boolean;
-  isCore?: boolean;
-  weaponType: 'spread' | 'missile' | 'laser' | 'burst' | 'ace';
-  fireTimer: number;
-  flash: number;
-  smokeTimer: number;
-  phaseOffset: number;
-}
-
-interface EnemyEntity {
-  id: number;
-  kind: 'interceptor' | 'bomber' | 'ace_fox' | 'boss';
-  spriteKey: EnemySpriteKey;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  width: number;
-  height: number;
-  radius: number;
-  hp: number;
-  maxHp: number;
-  scoreValue: number;
-  meritValue: number;
-  fireTimer: number;
-  age: number;
-  flash: number;
-  damageSmokeTimer: number;
-  patternSeed: number;
-  dualAce?: boolean;
-  parts?: BossPartState[];
-}
-
-interface LockEntry {
-  enemyId: number;
-  partId?: string;
-  progress: number;
-  order: number;
-}
-
-export interface GameCallbacks {
-  onHudUpdate: (snapshot: HudSnapshot) => void;
-  onAirdropReady: (choices: UpgradeDef[]) => void;
-  onCampaignCleared: (log: FlightLogEntry) => void;
-  onGameOver: (log: FlightLogEntry) => void;
-}
+export { PLAYFIELD_W };
+export type { AirdropPromptPayload, RunFinishPayload, GameCallbacks };
 
 export class SkyfangGameEngine {
   private canvas: HTMLCanvasElement;
@@ -230,15 +91,32 @@ export class SkyfangGameEngine {
   private lastTs = 0;
   private fpsSmooth = 60;
 
-  // Strict 1:1 uniform pixel scaling metrics (ZERO distortion on any screen!)
+  // Strict 1:1 uniform pixel scaling metrics
   private uniformScale = 1;
   private worldH = 800;
   private offsetX = 0;
 
+  // Modular subsystems
+  private feel = new GameFeelController();
+  private weather = new WeatherSystem();
+  private vfx = new CombatVfxSystem();
+  private input: CombatInputController;
+  private settings: UserSettings;
+
+  // Session & Mode state
   private mode: GameModeState = 'title';
+  private gameMode: GameModeType = 'campaign';
+  private difficulty: DifficultyId = 'standard';
   private jetId: JetId = 'j20';
+  private livery: LiveryId = 'standard';
   private saveRef: SaveDataV1;
   private build!: PlayerBuildState;
+  private runRng: () => number = Math.random;
+  private dailyBriefing: DailyBriefing | null = null;
+  private dailyMods = new Set<string>();
+  private theaterSequence: TheaterId[] = THEATERS.map((t) => t.id);
+  private theaterSeqIdx = 0;
+  private bossRushPacksRemaining = 0;
 
   // Player state
   private px = PLAYFIELD_W / 2;
@@ -248,40 +126,37 @@ export class SkyfangGameEngine {
   private bankAngle = 0;
   private hitJitter = 0;
   private cannonBarrelToggle = 0;
+  private cannonShotSeq = 0;
   private hull = 100;
-  private shield = 85;
+  private shield = 88;
   private timeSinceHit = 10;
   private hitInvuln = 0;
   private rollTimer = 0;
-  private rollDuration = 0.58;
+  private readonly rollDuration = 0.58;
   private flareCooldown = 0;
   private cannonTimer = 0;
   private wingmanFireTimer = 0;
   private ciwsTimer = 0;
   private empTimer = 8;
   private salvoCooldown = 0;
-  private readonly salvoCooldownMax = 0.72;
+  private salvoCooldownMax = BASE_SALVO_COOLDOWN;
   private overdriveCharge = 0;
   private overdriveTimer = 0;
+  private overdriveState: OverdriveState = { pulseTimer: 0, wavesRemaining: 0, durationActive: 6.5 };
+  private rapidAmmoTimer = 0;
+  private stealthAlpha = 1;
   private shieldFlash = 0;
   private hullFlash = 0;
+  private bossEcmJamTimer = 0;
+  private ecmJammed = false;
+  private rwrThreats: Array<{ angle: number; urgency: number }> = [];
+  private autoSalvo = false;
 
-  // Delicate high-altitude wingtip condensation ribbons
+  // Contrails
   private contrailLeft: Array<{ x: number; y: number; alpha: number }> = [];
   private contrailRight: Array<{ x: number; y: number; alpha: number }> = [];
 
-  // Input state
-  private keys = new Set<string>();
-  private pointerActive = false;
-  private pointerTargetX = PLAYFIELD_W / 2;
-  private pointerTargetY = 672;
-  private touchDragging = false;
-  private activeTouchId: number | null = null;
-  private touchLastX = 0;
-  private touchLastY = 0;
-  private autoSalvo = false;
-
-  // Progression & Telemetry
+  // Progression, Telemetry & Codex/Medal tracking
   private score = 0;
   private meritRun = 0;
   private combo = 0;
@@ -289,34 +164,45 @@ export class SkyfangGameEngine {
   private maxCombo = 0;
   private grazeCount = 0;
   private kills = 0;
+  private bossKillsInRun = 0;
+  private bossDamagedPlayer = false;
+  private flawlessBossKilled = false;
   private durationSec = 0;
+  private timeSec = 0;
   private theaterIndex = 0;
   private waveInTheater = 1;
   private globalWave = 1;
   private endlessMode = false;
-  private waveSpawnQueue: Array<{ delay: number; kind: EnemyEntity['kind']; x: number }> = [];
+  private waveSpawnQueue: WaveSpawnEvent[] = [];
   private waveElapsed = 0;
   private waveTotalEnemies = 1;
   private waveClearedCount = 0;
   private waveTransitionDelay = 0;
+  private rerollsLeft = 1;
+  private codexKillsDelta: Record<string, number> = {};
+  private theatersCleared = new Set<TheaterId>();
+  private runUnlockedMedals: MedalDef[] = [];
+  private runAwardedMedalIds = new Set<string>();
+  private comboMilestonesHit = new Set<number>();
+  private lowHullWarned = false;
 
-  // Entities
+  // Core combat entities
   private nextId = 1;
   private enemies: EnemyEntity[] = [];
   private playerBullets: PlayerBullet[] = [];
-  private muzzleFlashes: MuzzleFlash[] = [];
   private missiles: HomingMissile[] = [];
   private enemyBullets: EnemyBullet[] = [];
   private flares: Flare[] = [];
   private warnings: WarningTelegraph[] = [];
+  private cruiseTelegraphs: CruiseTelegraph[] = [];
   private lasers: LaserBeam[] = [];
-  private ciwsBursts: CiwsBurst[] = [];
-  private debris: DebrisPiece[] = [];
-  private lingeringTrails: LingeringSmokeRibbon[] = [];
-  private particles: Particle[] = [];
+  private pickups: PickupEntity[] = [];
+  private burnZones: BurnZone[] = [];
   private locks: LockEntry[] = [];
   private lockScanAccum = 0;
   private radarSweepPhase = 0;
+  private executeMark: ExecuteMarkState | null = null;
+  private executeMarkCooldown = 1.5;
 
   // Upgrades & AWACS
   private upgradeCounts = new Map<string, number>();
@@ -325,13 +211,10 @@ export class SkyfangGameEngine {
   private awacsFeed: AwacsMessage[] = [];
   private awacsSeq = 1;
 
-  // Visual polish
+  // Environment
   private scrollY = 0;
-  private clouds: CloudInstance[] = [];
-  private hitstopTimer = 0;
-  private shakeTimer = 0;
-  private shakeMag = 0;
   private hudEmitTimer = 0;
+  private lastMusicState: 'hangar' | 'combat' | 'boss' | 'overdrive' = 'hangar';
 
   constructor(canvas: HTMLCanvasElement, save: SaveDataV1, callbacks: GameCallbacks) {
     this.canvas = canvas;
@@ -339,37 +222,91 @@ export class SkyfangGameEngine {
     if (!ctx) throw new Error('Canvas 2D unavailable');
     this.ctx = ctx;
     this.saveRef = save;
+    this.settings = { ...save.settings };
     this.autoSalvo = save.autoSalvo;
     this.jetId = save.selectedJet;
+    this.livery = save.selectedLiveries[this.jetId] ?? 'standard';
+    this.difficulty = save.difficulty;
+    this.gameMode = save.gameMode;
     this.callbacks = callbacks;
+
+    this.applySettings(save.settings);
+    audio.setMuted(save.muted);
 
     this.resizeCanvas();
     this.px = PLAYFIELD_W / 2;
     this.py = this.worldH - 124;
-    this.pointerTargetY = this.py;
 
-    this.initClouds();
-    this.build = this.computeInitialBuild(this.jetId, this.saveRef);
-    this.bindInputs();
+    this.vfx.initClouds(this.worldH);
+    this.weather.configure(THEATERS[0].weatherType, PLAYFIELD_W, this.worldH);
+    this.build = computeInitialBuild(this.jetId, this.saveRef, this.difficulty);
+    this.hull = this.build.maxHull;
+    this.shield = this.build.maxShield;
+
+    this.input = new CombatInputController(this.canvas, {
+      getMode: () => this.mode,
+      toLogical: (cx, cy) => {
+        const rect = this.canvas.getBoundingClientRect();
+        const s = this.uniformScale || rect.width / PLAYFIELD_W || 1;
+        return { x: (cx - rect.left) / s - this.offsetX, y: (cy - rect.top) / s };
+      },
+      onBarrelRoll: () => {
+        this.triggerBarrelRoll();
+      },
+      onMissileSalvo: () => {
+        this.triggerMissileSalvo();
+      },
+      onOverdrive: () => {
+        this.triggerOverdriveManual();
+      },
+      onTogglePause: () => this.togglePause(),
+      onToggleAutoSalvo: () => {
+        this.autoSalvo = !this.autoSalvo;
+        this.emitHud(true);
+      },
+      onAirdropPick: (idx) => this.pickAirdropUpgrade(idx),
+      onAirdropReroll: () => {
+        this.rerollAirdrop();
+      },
+      onTouchDelta: (dx, dy) => {
+        this.px = Math.max(28, Math.min(PLAYFIELD_W - 28, this.px + dx * 1.15));
+        this.py = Math.max(60, Math.min(this.worldH - 44, this.py + dy * 1.15));
+        this.pvx = dx * 28;
+      },
+    });
+    this.input.resetTarget(this.px, this.py);
 
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => this.resizeCanvas());
       this.resizeObserver.observe(this.canvas);
     }
 
-    this.pushAwacs('AWACS 天眼', 'info', '战术数据链已连通。请选定座机准备升空截击。');
+    this.pushAwacs('AWACS 天眼', 'CH-01 战术总频', 'info', '战术数据链已连通。请选定座机准备升空截击。');
+    audio.setMusicState('hangar');
   }
 
   public syncSave(save: SaveDataV1): void {
     this.saveRef = save;
     this.autoSalvo = save.autoSalvo;
+    this.applySettings(save.settings);
+    audio.setMuted(save.muted);
+
     if (this.mode === 'title') {
       this.jetId = save.selectedJet;
-      this.build = this.computeInitialBuild(this.jetId, save);
+      this.livery = save.selectedLiveries[this.jetId] ?? 'standard';
+      this.difficulty = save.difficulty;
+      this.gameMode = save.gameMode;
+      this.build = computeInitialBuild(this.jetId, save, this.difficulty);
       this.hull = this.build.maxHull;
       this.shield = this.build.maxShield;
       this.emitHud(true);
     }
+  }
+
+  public applySettings(settings: UserSettings): void {
+    this.settings = { ...settings };
+    this.feel.applySettings(this.settings);
+    audio.applySettings(this.settings);
   }
 
   public setAutoSalvo(enabled: boolean): void {
@@ -400,6 +337,7 @@ export class SkyfangGameEngine {
     cancelAnimationFrame(this.rafId);
     this.rafId = 0;
     this.resizeObserver?.disconnect();
+    this.input.destroy();
   }
 
   public resizeCanvas(): void {
@@ -432,84 +370,65 @@ export class SkyfangGameEngine {
     this.py = Math.max(66, Math.min(this.worldH - 44, this.py));
   }
 
-  private initClouds(): void {
-    this.clouds = [];
-    // Mid-altitude volumetric cumulus formations (sparse & natural, never muddy gray ovals!)
-    for (let i = 0; i < 7; i++) {
-      this.clouds.push({
-        x: Math.random() * PLAYFIELD_W,
-        y: (i / 7) * (this.worldH + 260) - 120,
-        scale: 0.65 + Math.random() * 0.55,
-        speed: 62 + Math.random() * 34,
-        alpha: 0.36 + Math.random() * 0.22,
-        spriteIndex: i % 6,
-        layer: 'mid',
-        flipX: i % 2 === 1,
-      });
-    }
-    // Foreground wind-sheared cirrus mist wisps
-    for (let i = 0; i < 4; i++) {
-      this.clouds.push({
-        x: Math.random() * PLAYFIELD_W,
-        y: (i / 4) * (this.worldH + 220) - 100,
-        scale: 0.8 + Math.random() * 0.5,
-        speed: 195 + Math.random() * 95,
-        alpha: 0.28 + Math.random() * 0.16,
-        spriteIndex: i % 3,
-        layer: 'fore',
-        flipX: i % 2 === 0,
-      });
-    }
+  private getDifficultyConfig(): DifficultyConfig {
+    return DIFFICULTY_CONFIGS[this.difficulty] ?? DIFFICULTY_CONFIGS.standard;
   }
 
-  private computeInitialBuild(jetId: JetId, save: SaveDataV1): PlayerBuildState {
-    const jet = JET_SPECS[jetId];
-    const h = save.hangar;
-    const dmgScale = 1 + h.firepower * 0.1;
-    const flareScale = Math.max(0.55, 1 - h.flareCooldown * 0.08);
-    return {
-      maxHull: jet.baseHull + h.armor * 18,
-      maxShield: jet.baseShield + h.shield * 16,
-      shieldRegenRate: 14 * (1 + h.shield * 0.12),
-      shieldRegenDelay: 3.1,
-      moveSpeed: jet.speed,
-      cannonDamage: jet.cannonDamage * dmgScale,
-      cannonRate: jet.cannonRate,
-      cannonSpread: jet.cannonSpread,
-      piercingLevel: jet.piercing ? 1 : 0,
-      critChance: jet.critChance,
-      critMultiplier: 1.65,
-      maxLocks: Math.min(12, jet.maxLocks + h.radar),
-      lockSpeed: jet.lockSpeed * (1 + h.radar * 0.14),
-      missileDamage: jet.missileDamage * dmgScale,
-      missileBlastRadius: jet.heavyRockets ? 66 : 38,
-      missileCluster: jet.heavyRockets ? 1 : 0,
-      flareCooldown: jet.flareCooldown * flareScale,
-      flareBlastLevel: 0,
-      ciwsLevel: 0,
-      wingmanCount: jet.startingWingmen,
-      empLevel: 0,
-      grazeRadiusBonus: 0,
-      grazeChargeBonus: 0,
-      grazeShieldRestore: 0,
-      overclockCount: 0,
-    };
+  private getActiveTheater(): TheaterSpec {
+    const id = this.theaterSequence[this.theaterSeqIdx % this.theaterSequence.length] ?? 'ocean';
+    return getTheaterById(id);
   }
 
-  public startNewSortie(jetId: JetId, save: SaveDataV1): void {
+  private hasSynergy(id: string): boolean {
+    return this.build.activeSynergies.includes(id);
+  }
+
+  public startNewSortie(
+    jetId: JetId,
+    save: SaveDataV1,
+    options?: { gameMode?: GameModeType; difficulty?: DifficultyId; livery?: LiveryId },
+  ): void {
     audio.unlock();
     this.resizeCanvas();
     this.saveRef = save;
-    this.jetId = jetId;
-    this.autoSalvo = save.autoSalvo;
-    this.build = this.computeInitialBuild(jetId, save);
+    this.applySettings(save.settings);
+    audio.setMuted(save.muted);
 
+    this.jetId = jetId;
+    this.gameMode = options?.gameMode ?? save.gameMode ?? 'campaign';
+    this.difficulty = options?.difficulty ?? save.difficulty ?? 'standard';
+    this.livery = options?.livery ?? save.selectedLiveries[jetId] ?? 'standard';
+    this.autoSalvo = save.autoSalvo;
+
+    this.dailyBriefing = null;
+    this.dailyMods.clear();
+    this.bossRushPacksRemaining = 0;
+    this.endlessMode = this.gameMode === 'endless';
+
+    if (this.gameMode === 'daily') {
+      const briefing = getTodayDailyBriefing();
+      this.dailyBriefing = briefing;
+      this.runRng = createSeededRng(briefing.seed);
+      this.theaterSequence = [...briefing.theaterOrder];
+      for (const m of briefing.modifiers) this.dailyMods.add(m.id);
+    } else {
+      this.runRng = Math.random;
+      this.theaterSequence = THEATERS.map((t) => t.id);
+    }
+
+    this.build = computeInitialBuild(jetId, save, this.difficulty);
+    this.salvoCooldownMax = applyDailyBuildModifiers(this.build, this.dailyMods).salvoCooldownMax;
+
+    this.feel.reset();
     this.px = PLAYFIELD_W / 2;
     this.py = this.worldH - 124;
+    this.input.resetTarget(this.px, this.py);
     this.pvx = 0;
     this.pvy = 0;
     this.bankAngle = 0;
     this.hitJitter = 0;
+    this.cannonBarrelToggle = 0;
+    this.cannonShotSeq = 0;
     this.hull = this.build.maxHull;
     this.shield = this.build.maxShield;
     this.timeSinceHit = 10;
@@ -523,8 +442,14 @@ export class SkyfangGameEngine {
     this.salvoCooldown = 0;
     this.overdriveCharge = 0;
     this.overdriveTimer = 0;
+    this.overdriveState = { pulseTimer: 0, wavesRemaining: 0, durationActive: this.build.overdriveDuration };
+    this.rapidAmmoTimer = 0;
+    this.stealthAlpha = 1;
     this.shieldFlash = 0;
     this.hullFlash = 0;
+    this.bossEcmJamTimer = 0;
+    this.ecmJammed = false;
+    this.rwrThreats = [];
 
     this.score = 0;
     this.meritRun = 0;
@@ -533,68 +458,144 @@ export class SkyfangGameEngine {
     this.maxCombo = 0;
     this.grazeCount = 0;
     this.kills = 0;
+    this.bossKillsInRun = 0;
+    this.bossDamagedPlayer = false;
+    this.flawlessBossKilled = false;
     this.durationSec = 0;
-    this.theaterIndex = 0;
-    this.waveInTheater = 1;
+    this.theaterSeqIdx = 0;
+    const firstTheater = this.getActiveTheater();
+    this.theaterIndex = firstTheater.index;
+    this.waveInTheater = this.gameMode === 'boss_rush' ? 5 : 1;
     this.globalWave = 1;
-    this.endlessMode = false;
     this.waveTransitionDelay = 0;
+    this.rerollsLeft = 1 + (save.hangar.rerolls ?? 0);
+    this.codexKillsDelta = {};
+    this.theatersCleared.clear();
+    this.runUnlockedMedals = [];
+    this.runAwardedMedalIds.clear();
+    this.comboMilestonesHit.clear();
+    this.lowHullWarned = false;
 
-    this.enemies = [];
-    this.playerBullets = [];
-    this.muzzleFlashes = [];
-    this.missiles = [];
-    this.enemyBullets = [];
-    this.flares = [];
-    this.warnings = [];
-    this.lasers = [];
-    this.ciwsBursts = [];
-    this.debris = [];
-    this.lingeringTrails = [];
-    this.particles = [];
-    this.locks = [];
-    this.contrailLeft = [];
-    this.contrailRight = [];
+    this.clearCombatEntities();
     this.upgradeCounts.clear();
     this.equippedUpgrades = [];
     this.pendingAirdropChoices = [];
     this.awacsFeed = [];
 
+    this.weather.configure(firstTheater.weatherType, PLAYFIELD_W, this.worldH);
+    this.pushRadio(pickRadioLine('sortie_start', jetId));
+
+    if (this.gameMode === 'daily' && this.dailyBriefing) {
+      this.pushRadio(pickRadioLine('daily_start'));
+      this.feel.pushBanner(
+        `DAILY BRIEFING · ${this.dailyBriefing.dateKey}`,
+        this.dailyBriefing.operationCode,
+        this.dailyBriefing.modifiers.map((m) => m.name).join(' / '),
+        'amber',
+        3.5,
+      );
+    } else if (this.gameMode === 'boss_rush') {
+      this.pushRadio(pickRadioLine('boss_rush_start'));
+      this.feel.pushBanner(
+        'OPERATION DECAPITATION · 6 BOSSES',
+        '联队斩首行动 · 战前整备',
+        '连续选装 4 项战术模块，随后迎战全部六大战区旗舰',
+        'alert',
+        3.5,
+      );
+      this.bossRushPacksRemaining = 4;
+      this.syncMusicState();
+      this.openAirdropSelection(true);
+      return;
+    } else if (this.gameMode === 'endless') {
+      this.feel.pushBanner(
+        'ENDLESS INTERCEPT · +35% MERIT',
+        '无尽防空巡航启动',
+        `${firstTheater.code} · ${firstTheater.name}`,
+        'hud',
+        3.2,
+      );
+    }
+
     this.mode = 'playing';
-    const jet = JET_SPECS[jetId];
-    const theater = THEATERS[0];
-    this.pushAwacs('AWACS 天眼', 'ace', `${jet.callsign} 升空确认！进入战区 1「${theater.name}」，自由开火！`);
-    this.setupWave(0, 1, 1);
+    this.setupWave(this.theaterSeqIdx, this.waveInTheater, this.globalWave);
+    this.syncMusicState();
     this.emitHud(true);
+  }
+
+  private clearCombatEntities(): void {
+    this.vfx.clearCombat();
+    this.enemies = [];
+    this.playerBullets = [];
+    this.missiles = [];
+    this.enemyBullets = [];
+    this.flares = [];
+    this.warnings = [];
+    this.cruiseTelegraphs = [];
+    this.lasers = [];
+    this.pickups = [];
+    this.burnZones = [];
+    this.locks = [];
+    this.contrailLeft = [];
+    this.contrailRight = [];
+    this.executeMark = null;
   }
 
   public continueEndlessMode(): void {
     if (this.mode !== 'campaign_clear') return;
     this.endlessMode = true;
     this.globalWave += 1;
-    this.theaterIndex = (this.theaterIndex + 1) % THEATERS.length;
+    this.theaterSequence = THEATERS.map((t) => t.id);
+    this.theaterSeqIdx = (this.theaterSeqIdx + 1) % this.theaterSequence.length;
     this.waveInTheater = 1;
     this.shield = this.build.maxShield;
     this.hull = Math.min(this.build.maxHull, this.hull + Math.round(this.build.maxHull * 0.35));
     this.mode = 'playing';
-    this.pushAwacs('AWACS 天眼', 'ace', '已切入【无尽王牌模式】！敌军精锐源源不绝，军工超频全面开放！');
-    this.setupWave(this.theaterIndex, this.waveInTheater, this.globalWave);
+    this.pushAwacs(
+      'AWACS 天眼',
+      'CH-01 战术总频',
+      'ace',
+      '已切入【无尽王牌模式】！敌军精锐源源不绝，军工超频全面开放！',
+    );
+    this.feel.pushBanner(
+      'ENDLESS PROTOCOL ACTIVE',
+      '切入无尽深空巡航',
+      '敌军强度持续攀升 · 功勋收益 +35%',
+      'hud',
+      3.0,
+    );
+    this.setupWave(this.theaterSeqIdx, this.waveInTheater, this.globalWave);
+    this.syncMusicState();
     this.emitHud(true);
   }
 
-  public getAbortSummary(): { meritEarned: number; score: number; wave: number; kills: number } {
+  public getAbortSummary(): {
+    meritEarned: number;
+    score: number;
+    wave: number;
+    kills: number;
+    grazeCount: number;
+    bossKills: number;
+    codexKillsDelta: Record<string, number>;
+  } {
     return {
-      meritEarned: this.meritRun,
+      meritEarned: Math.round(this.meritRun),
       score: this.score,
       wave: this.globalWave,
       kills: this.kills,
+      grazeCount: this.grazeCount,
+      bossKills: this.bossKillsInRun,
+      codexKillsDelta: { ...this.codexKillsDelta },
     };
   }
 
   public returnToTitle(): void {
     this.mode = 'title';
     this.jetId = this.saveRef.selectedJet;
-    this.build = this.computeInitialBuild(this.jetId, this.saveRef);
+    this.livery = this.saveRef.selectedLiveries[this.jetId] ?? 'standard';
+    this.difficulty = this.saveRef.difficulty;
+    this.gameMode = this.saveRef.gameMode;
+    this.build = computeInitialBuild(this.jetId, this.saveRef, this.difficulty);
     this.hull = this.build.maxHull;
     this.shield = this.build.maxShield;
     this.timeSinceHit = 10;
@@ -604,8 +605,14 @@ export class SkyfangGameEngine {
     this.salvoCooldown = 0;
     this.overdriveCharge = 0;
     this.overdriveTimer = 0;
+    this.rapidAmmoTimer = 0;
+    this.stealthAlpha = 1;
     this.shieldFlash = 0;
     this.hullFlash = 0;
+    this.bossEcmJamTimer = 0;
+    this.ecmJammed = false;
+    this.rwrThreats = [];
+    this.bossRushPacksRemaining = 0;
 
     this.score = 0;
     this.meritRun = 0;
@@ -614,7 +621,10 @@ export class SkyfangGameEngine {
     this.maxCombo = 0;
     this.grazeCount = 0;
     this.kills = 0;
+    this.bossKillsInRun = 0;
     this.durationSec = 0;
+    this.theaterSequence = THEATERS.map((t) => t.id);
+    this.theaterSeqIdx = 0;
     this.theaterIndex = 0;
     this.waveInTheater = 1;
     this.globalWave = 1;
@@ -623,27 +633,17 @@ export class SkyfangGameEngine {
     this.waveClearedCount = 0;
     this.waveTotalEnemies = 1;
     this.waveTransitionDelay = 0;
+    this.codexKillsDelta = {};
 
-    this.enemies = [];
-    this.playerBullets = [];
-    this.muzzleFlashes = [];
-    this.missiles = [];
-    this.enemyBullets = [];
-    this.flares = [];
-    this.warnings = [];
-    this.lasers = [];
-    this.ciwsBursts = [];
-    this.debris = [];
-    this.lingeringTrails = [];
-    this.particles = [];
-    this.locks = [];
-    this.contrailLeft = [];
-    this.contrailRight = [];
+    this.feel.reset();
+    this.weather.configure(THEATERS[0].weatherType, PLAYFIELD_W, this.worldH);
+    this.clearCombatEntities();
     this.upgradeCounts.clear();
     this.equippedUpgrades = [];
     this.pendingAirdropChoices = [];
     this.awacsFeed = [];
-    this.pushAwacs('AWACS 天眼', 'info', '已返航基地机库待命，功勋与武装配置已同步。');
+    this.pushAwacs('AWACS 天眼', 'CH-01 战术总频', 'info', '已返航基地机库待命，功勋与武装配置已同步。');
+    this.syncMusicState();
     this.emitHud(true);
   }
 
@@ -658,8 +658,7 @@ export class SkyfangGameEngine {
   }
 
   public triggerMissileSalvo(): boolean {
-    if (this.mode !== 'playing') return false;
-    if (this.salvoCooldown > 0) return false;
+    if (this.mode !== 'playing' || this.salvoCooldown > 0) return false;
 
     const readyLocks = this.locks.filter((l) => l.progress >= 1);
     if (readyLocks.length === 0) {
@@ -676,8 +675,7 @@ export class SkyfangGameEngine {
   }
 
   public triggerBarrelRoll(): boolean {
-    if (this.mode !== 'playing') return false;
-    if (this.flareCooldown > 0 || this.rollTimer > 0) return false;
+    if (this.mode !== 'playing' || this.flareCooldown > 0 || this.rollTimer > 0) return false;
 
     this.rollTimer = this.rollDuration;
     this.flareCooldown = this.build.flareCooldown;
@@ -710,10 +708,29 @@ export class SkyfangGameEngine {
     }
     if (deflected > 0) {
       this.addScore(deflected * 120);
-      this.pushAwacs('AWACS 天眼', 'info', `红外热焰弹成功诱偏 ${deflected} 枚敌方来袭导弹！`);
+      this.feel.spawnCallout(this.px, this.py - 34, `FLARE ×${deflected}`, '#ffd078', 1, 0.7);
+      this.pushAwacs(
+        'AWACS 天眼',
+        'CH-01 战术总频',
+        'info',
+        `红外热焰弹成功诱偏 ${deflected} 枚敌方来袭导弹！`,
+      );
+    }
+
+    if (this.hasSynergy('syn_thermal_emp')) {
+      this.triggerEmpShockwave(240, true);
+      this.feel.spawnCallout(this.px, this.py - 46, 'THERMAL EMP', '#ff9f4d', 1.15, 0.85);
     }
 
     this.emitHud(true);
+    return true;
+  }
+
+  public triggerOverdriveManual(): boolean {
+    if (this.mode !== 'playing' || this.overdriveTimer > 0 || this.overdriveCharge < 100) {
+      return false;
+    }
+    this.activateOverdrive();
     return true;
   }
 
@@ -726,12 +743,14 @@ export class SkyfangGameEngine {
     const prevMaxShield = this.build.maxShield;
     def.apply(this.build);
 
-    if (this.build.maxHull > prevMaxHull) {
-      this.hull = Math.min(this.build.maxHull, this.hull + (this.build.maxHull - prevMaxHull) + 12);
-    }
-    if (this.build.maxShield > prevMaxShield) {
-      this.shield = Math.min(this.build.maxShield, this.shield + (this.build.maxShield - prevMaxShield));
-    }
+    this.hull =
+      this.build.maxHull > prevMaxHull
+        ? Math.min(this.build.maxHull, this.hull + (this.build.maxHull - prevMaxHull) + 12)
+        : Math.min(this.build.maxHull, this.hull);
+    this.shield =
+      this.build.maxShield > prevMaxShield
+        ? Math.min(this.build.maxShield, this.shield + (this.build.maxShield - prevMaxShield))
+        : Math.min(this.build.maxShield, this.shield);
     this.hull = Math.min(this.build.maxHull, this.hull + 10);
     this.shield = this.build.maxShield;
 
@@ -751,349 +770,185 @@ export class SkyfangGameEngine {
     }
 
     audio.playUpgradeConfirm();
-    this.pushAwacs('后勤空投组', 'info', `战术模块【${def.name}】挂载完成！`);
+    this.pushAwacs('地勤整备', 'CH-03 后勤空投', 'info', `战术模块【${def.name}】挂载完成！`);
     this.pendingAirdropChoices = [];
 
-    this.advanceWaveAfterAirdrop();
+    const prevSyns = new Set(this.build.activeSynergies);
+    const activeDefs = getActiveSynergies(this.upgradeCounts);
+    this.build.activeSynergies = activeDefs.map((s) => s.id);
+    for (const syn of activeDefs) {
+      if (!prevSyns.has(syn.id)) {
+        audio.playSynergyActivate();
+        this.pushRadio(pickRadioLine('synergy_online', syn.id));
+        this.feel.pushBanner(`SYNERGY ONLINE · ${syn.code}`, syn.name, syn.summary, 'synergy', 3.4);
+        this.callbacks.onSynergyUnlocked?.(syn);
+      }
+    }
+
+    this.checkMidRunMedals();
+    this.continueAfterAirdropChoice();
     this.emitHud(true);
   }
 
-  private advanceWaveAfterAirdrop(): void {
+  public rerollAirdrop(): boolean {
+    if (this.mode !== 'airdrop' || this.rerollsLeft <= 0) return false;
+    this.rerollsLeft -= 1;
+    audio.playUiClick();
+    const excludeIds = new Set(this.pendingAirdropChoices.map((u) => u.id));
+    this.openAirdropSelection(this.bossRushPacksRemaining > 0, excludeIds);
+    return true;
+  }
+
+  public pickFieldRepairFallback(): void {
+    if (this.mode !== 'airdrop') return;
+    const healAmt = Math.max(30, Math.round(this.build.maxHull * 0.35));
+    this.hull = Math.min(this.build.maxHull, this.hull + healAmt);
+    this.shield = this.build.maxShield;
+    this.addOverdriveCharge(15);
+    audio.playPickup('repair');
+    this.feel.spawnCallout(this.px, this.py - 32, `+${healAmt} HULL`, '#5ee09b', 1.1, 0.85);
+    this.pushAwacs(
+      '地勤整备',
+      'CH-03 后勤空投',
+      'info',
+      `执行战地紧急抢修：修复 ${healAmt} 点装甲、护盾满充并补充超载能量！`,
+    );
+    this.pendingAirdropChoices = [];
+    this.continueAfterAirdropChoice();
+    this.emitHud(true);
+  }
+
+  private continueAfterAirdropChoice(): void {
+    if (this.bossRushPacksRemaining > 0) {
+      this.bossRushPacksRemaining -= 1;
+      if (this.bossRushPacksRemaining > 0) {
+        this.openAirdropSelection(true);
+        return;
+      }
+      this.mode = 'playing';
+      this.setupWave(this.theaterSeqIdx, 5, this.globalWave);
+      this.syncMusicState();
+      return;
+    }
+
     this.globalWave += 1;
-    if (this.waveInTheater >= 5) {
+    if (this.gameMode === 'boss_rush') {
+      this.theaterSeqIdx += 1;
+      this.waveInTheater = 5;
+    } else if (this.waveInTheater >= 5) {
       this.waveInTheater = 1;
-      this.theaterIndex = (this.theaterIndex + 1) % THEATERS.length;
+      this.theaterSeqIdx = (this.theaterSeqIdx + 1) % this.theaterSequence.length;
     } else {
       this.waveInTheater += 1;
     }
+
     this.mode = 'playing';
-    this.setupWave(this.theaterIndex, this.waveInTheater, this.globalWave);
+    this.setupWave(this.theaterSeqIdx, this.waveInTheater, this.globalWave);
+    this.syncMusicState();
   }
 
-  private setupWave(theaterIdx: number, waveInTheater: number, globalWave: number): void {
-    const theater = THEATERS[theaterIdx];
+  private setupWave(theaterSeqIdx: number, waveInTheater: number, globalWave: number): void {
+    const theater = getTheaterById(
+      this.theaterSequence[theaterSeqIdx % this.theaterSequence.length] ?? 'ocean',
+    );
+    const prevTheaterIdx = this.theaterIndex;
+    this.theaterIndex = theater.index;
+
+    if (prevTheaterIdx !== theater.index || globalWave === 1) {
+      this.weather.configure(theater.weatherType, PLAYFIELD_W, this.worldH);
+    }
+
     this.waveSpawnQueue = [];
     this.waveElapsed = 0;
     this.waveClearedCount = 0;
     this.warnings = [];
+    this.cruiseTelegraphs = [];
     this.lasers = [];
 
     if (waveInTheater === 5) {
       this.waveTotalEnemies = 1;
-      this.spawnBoss(theater, globalWave);
-      this.pushAwacs(
-        'AWACS 天眼',
-        'alert',
-        `[暴击] 高危目标 ${theater.boss.name}（${theater.boss.codename}）切入空域 · 优先 [锁定] 拆解外翼炮塔！`,
+      this.bossDamagedPlayer = false;
+      this.enemies.push(
+        createBossEntity(
+          theater,
+          this.nextId++,
+          globalWave,
+          this.endlessMode,
+          this.getDifficultyConfig(),
+          this.gameMode === 'boss_rush',
+        ),
       );
+      audio.playBossAlert();
+      this.pushRadio(pickRadioLine('boss_intro', theater.boss.id));
+      this.feel.pushBanner(
+        `WARNING · ${theater.boss.codename}`,
+        theater.boss.name,
+        '优先拆解外翼火力节点 · 注意阶段切换与激光预警',
+        'alert',
+        3.6,
+      );
+      this.syncMusicState();
       return;
     }
 
-    const baseCount = 8 + waveInTheater * 3 + Math.floor(globalWave * 1.1);
-    const total = Math.min(34, baseCount);
-    this.waveTotalEnemies = total;
-
-    for (let i = 0; i < total; i++) {
-      const delay = 0.45 + i * Math.max(0.32, 0.76 - globalWave * 0.018);
-      let kind: EnemyEntity['kind'] = 'interceptor';
-      const roll = Math.random();
-      if (i > 2 && roll < 0.18 + waveInTheater * 0.04) {
-        kind = 'ace_fox';
-      } else if (i > 1 && roll < 0.44 + waveInTheater * 0.05) {
-        kind = 'bomber';
-      }
-      const laneX = 64 + ((i * 137 + Math.floor(Math.random() * 90)) % (PLAYFIELD_W - 128));
-      this.waveSpawnQueue.push({ delay, kind, x: laneX });
-    }
+    const schedule = buildWaveSchedule(
+      theater.id,
+      waveInTheater,
+      globalWave,
+      this.difficulty,
+      this.runRng,
+      Array.from(this.dailyMods),
+    );
+    this.waveSpawnQueue = schedule.events;
+    this.waveTotalEnemies = Math.max(1, schedule.totalCount);
 
     if (waveInTheater === 1) {
-      this.pushAwacs('AWACS 天眼', 'info', `进入战区 ${theater.index + 1}「${theater.name}」 · ${theater.altitude}`);
-    } else {
-      this.pushAwacs(
-        'AWACS 天眼',
-        'info',
-        `第 ${waveInTheater}/5 波敌机编队来袭（总计 ${total} 架），雷达扫频锁定就绪。`,
+      this.pushRadio(pickRadioLine('theater_enter', theater.id));
+      this.feel.pushBanner(
+        `${theater.code} · ${theater.altitude}`,
+        theater.name,
+        `${theater.envHazardLabel} · ${schedule.formationTitle}`,
+        'hud',
+        3.2,
       );
-    }
-  }
-
-  private spawnEnemy(kind: EnemyEntity['kind'], x: number): void {
-    const scale = 1 + (this.globalWave - 1) * 0.16 + (this.endlessMode ? (this.globalWave - 20) * 0.12 : 0);
-    if (kind === 'interceptor') {
-      const hp = Math.round(42 * scale);
-      this.enemies.push({
-        id: this.nextId++,
-        kind,
-        spriteKey: 'interceptor',
-        x,
-        y: -52,
-        vx: (Math.random() - 0.5) * 70,
-        vy: 112 + Math.random() * 48,
-        width: 58,
-        height: 66,
-        radius: 22,
-        hp,
-        maxHp: hp,
-        scoreValue: 180,
-        meritValue: 2,
-        fireTimer: 0.7 + Math.random() * 0.9,
-        age: 0,
-        flash: 0,
-        damageSmokeTimer: 0,
-        patternSeed: Math.random() * Math.PI * 2,
-      });
-    } else if (kind === 'bomber') {
-      const hp = Math.round(135 * scale);
-      this.enemies.push({
-        id: this.nextId++,
-        kind,
-        spriteKey: 'bomber',
-        x,
-        y: -68,
-        vx: (Math.random() - 0.5) * 35,
-        vy: 64 + Math.random() * 20,
-        width: 88,
-        height: 82,
-        radius: 34,
-        hp,
-        maxHp: hp,
-        scoreValue: 420,
-        meritValue: 5,
-        fireTimer: 1.0 + Math.random() * 0.7,
-        age: 0,
-        flash: 0,
-        damageSmokeTimer: 0,
-        patternSeed: Math.random() * Math.PI * 2,
-      });
     } else {
-      const hp = Math.round(98 * scale);
-      this.enemies.push({
-        id: this.nextId++,
-        kind: 'ace_fox',
-        spriteKey: 'ace_fox',
-        x,
-        y: -62,
-        vx: (x < PLAYFIELD_W / 2 ? 1 : -1) * 90,
-        vy: 96,
-        width: 68,
-        height: 76,
-        radius: 26,
-        hp,
-        maxHp: hp,
-        scoreValue: 560,
-        meritValue: 7,
-        fireTimer: 1.15 + Math.random() * 0.5,
-        age: 0,
-        flash: 0,
-        damageSmokeTimer: 0,
-        patternSeed: Math.random() * Math.PI * 2,
-      });
+      const firstTag = schedule.events.find((e) => e.formationTag)?.formationTag;
+      this.pushRadio(pickRadioLine('wave_formation', firstTag));
+      if (waveInTheater === 3) {
+        this.feel.pushBanner(
+          `WAVE ${waveInTheater}/5 · MID-BOSS`,
+          schedule.formationTitle,
+          '敌方中队指挥旗舰率护卫编队切入',
+          'amber',
+          2.8,
+        );
+      }
     }
+    this.syncMusicState();
   }
 
-  private spawnBoss(theater: (typeof THEATERS)[number], globalWave: number): void {
-    const endlessBoost = this.endlessMode ? 1 + (globalWave - 20) * 0.18 : 1;
-    const totalHp = Math.round(theater.boss.baseHp * endlessBoost);
-    const parts: BossPartState[] = theater.boss.parts.map((p, idx) => {
-      const pHp = Math.round(totalHp * p.hpRatio);
-      return {
-        id: p.id,
-        name: p.name,
-        offsetX: p.offsetX,
-        offsetY: p.offsetY,
-        radius: p.radius,
-        hp: pHp,
-        maxHp: pHp,
-        destroyed: false,
-        isCore: p.isCore,
-        weaponType: p.weaponType,
-        fireTimer: 1.4 + idx * 0.55,
-        flash: 0,
-        smokeTimer: 0,
-        phaseOffset: idx * Math.PI,
-      };
-    });
+  private update(realDt: number): void {
+    this.timeSec += realDt;
+    if (this.mode === 'paused') return;
 
-    this.enemies.push({
-      id: this.nextId++,
-      kind: 'boss',
-      spriteKey: theater.boss.spriteKey,
-      dualAce: theater.boss.dualAce,
-      x: PLAYFIELD_W / 2,
-      y: -120,
-      vx: 0,
-      vy: 68,
-      width: theater.boss.width,
-      height: theater.boss.height,
-      radius: 56,
-      hp: totalHp,
-      maxHp: totalHp,
-      scoreValue: 5000 + theater.index * 2500,
-      meritValue: 45 + theater.index * 20,
-      fireTimer: 2.0,
-      age: 0,
-      flash: 0,
-      damageSmokeTimer: 0,
-      patternSeed: 0,
-      parts,
-    });
-  }
-
-  private bindInputs(): void {
-    window.addEventListener('keydown', (e) => {
-      const code = e.code;
-      this.keys.add(code);
-
-      if (this.mode === 'airdrop') {
-        const digit = Number(e.key);
-        if (digit >= 1 && digit <= 6) {
-          this.pickAirdropUpgrade(digit - 1);
-        }
-        return;
-      }
-
-      if (code === 'Escape' || code === 'KeyP') {
-        if (this.mode === 'playing' || this.mode === 'paused') {
-          this.togglePause();
-        }
-        return;
-      }
-
-      if (this.mode !== 'playing') return;
-
-      if (code === 'Space' || code === 'ShiftLeft' || code === 'ShiftRight') {
-        e.preventDefault();
-        this.triggerBarrelRoll();
-      } else if (code === 'KeyJ' || code === 'KeyK') {
-        e.preventDefault();
-        this.triggerMissileSalvo();
-      } else if (code === 'KeyM') {
-        this.autoSalvo = !this.autoSalvo;
-        this.emitHud(true);
-      }
-    });
-
-    window.addEventListener('keyup', (e) => {
-      this.keys.delete(e.code);
-    });
-
-    const toLogical = (clientX: number, clientY: number) => {
-      const rect = this.canvas.getBoundingClientRect();
-      const s = this.uniformScale || rect.width / PLAYFIELD_W || 1;
-      return {
-        x: (clientX - rect.left) / s - this.offsetX,
-        y: (clientY - rect.top) / s,
-      };
-    };
-
-    this.canvas.addEventListener('mousemove', (e) => {
-      if (this.mode !== 'playing' || this.touchDragging) return;
-      const pos = toLogical(e.clientX, e.clientY);
-      this.pointerActive = true;
-      this.pointerTargetX = pos.x;
-      this.pointerTargetY = pos.y;
-    });
-
-    this.canvas.addEventListener('mouseleave', () => {
-      this.pointerActive = false;
-    });
-
-    this.canvas.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      if (this.mode === 'playing') {
-        this.triggerMissileSalvo();
-      }
-    });
-
-    this.canvas.addEventListener('mousedown', (e) => {
-      audio.unlock();
-      if (this.mode !== 'playing') return;
-      if (e.button === 2) {
-        this.triggerMissileSalvo();
-      } else if (e.button === 0) {
-        const pos = toLogical(e.clientX, e.clientY);
-        this.pointerActive = true;
-        this.pointerTargetX = pos.x;
-        this.pointerTargetY = pos.y;
-      }
-    });
-
-    this.canvas.addEventListener(
-      'touchstart',
-      (e) => {
-        audio.unlock();
-        if (this.mode !== 'playing') return;
-        if (this.activeTouchId === null && e.changedTouches.length > 0) {
-          const t = e.changedTouches[0];
-          this.activeTouchId = t.identifier;
-          this.touchDragging = true;
-          this.pointerActive = false;
-          const pos = toLogical(t.clientX, t.clientY);
-          this.touchLastX = pos.x;
-          this.touchLastY = pos.y;
-        }
-      },
-      { passive: true },
-    );
-
-    this.canvas.addEventListener(
-      'touchmove',
-      (e) => {
-        if (!this.touchDragging || this.mode !== 'playing') return;
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          const t = e.changedTouches[i];
-          if (t.identifier === this.activeTouchId) {
-            e.preventDefault();
-            const pos = toLogical(t.clientX, t.clientY);
-            const dx = pos.x - this.touchLastX;
-            const dy = pos.y - this.touchLastY;
-            this.touchLastX = pos.x;
-            this.touchLastY = pos.y;
-            this.px = Math.max(28, Math.min(PLAYFIELD_W - 28, this.px + dx * 1.15));
-            this.py = Math.max(60, Math.min(this.worldH - 44, this.py + dy * 1.15));
-            this.pvx = dx * 28;
-            break;
-          }
-        }
-      },
-      { passive: false },
-    );
-
-    const endTouch = (e: TouchEvent) => {
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        if (e.changedTouches[i].identifier === this.activeTouchId) {
-          this.activeTouchId = null;
-          this.touchDragging = false;
-          break;
-        }
-      }
-    };
-    this.canvas.addEventListener('touchend', endTouch, { passive: true });
-    this.canvas.addEventListener('touchcancel', endTouch, { passive: true });
-  }
-
-  private update(dt: number): void {
     const scrollBoost = this.mode === 'playing' && this.overdriveTimer > 0 ? 1.4 : 1;
-    this.scrollY += 94 * scrollBoost * dt;
-    for (const c of this.clouds) {
-      c.y += c.speed * scrollBoost * dt;
-      if (c.y > this.worldH + 170) {
-        c.y = -170 - Math.random() * 80;
-        c.x = Math.random() * PLAYFIELD_W;
-      }
-    }
+    const simDt = this.feel.step(realDt, 1);
+    const envDt = this.mode === 'playing' ? simDt : realDt;
+
+    this.scrollY += 94 * scrollBoost * envDt;
+    this.vfx.updateClouds(envDt, scrollBoost, this.worldH);
+    this.weather.update(envDt, this.worldH);
 
     if (this.mode !== 'playing') return;
 
-    if (this.hitstopTimer > 0) {
-      this.hitstopTimer -= dt;
-      return;
-    }
+    const dt = simDt;
+    const jet = JET_SPECS[this.jetId];
+    const enemyDt =
+      this.overdriveTimer > 0 && jet.overdriveId === 'ghost_bullet_time' ? dt * 0.52 : dt;
 
     this.durationSec += dt;
-    this.radarSweepPhase = (this.radarSweepPhase + dt * 2.2) % (Math.PI * 2);
+    this.radarSweepPhase = (this.radarSweepPhase + dt * 2.4) % (Math.PI * 2);
 
-    if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
     if (this.hitJitter > 0) this.hitJitter = Math.max(0, this.hitJitter - dt * 4.5);
     if (this.shieldFlash > 0) this.shieldFlash = Math.max(0, this.shieldFlash - dt * 4.5);
     if (this.hullFlash > 0) this.hullFlash = Math.max(0, this.hullFlash - dt * 2.8);
@@ -1101,10 +956,24 @@ export class SkyfangGameEngine {
     if (this.rollTimer > 0) this.rollTimer = Math.max(0, this.rollTimer - dt);
     if (this.flareCooldown > 0) this.flareCooldown = Math.max(0, this.flareCooldown - dt);
     if (this.salvoCooldown > 0) this.salvoCooldown = Math.max(0, this.salvoCooldown - dt);
+    if (this.rapidAmmoTimer > 0) this.rapidAmmoTimer = Math.max(0, this.rapidAmmoTimer - dt);
+    if (this.bossEcmJamTimer > 0) this.bossEcmJamTimer = Math.max(0, this.bossEcmJamTimer - dt);
 
+    if (this.overdriveTimer <= 0 && this.overdriveCharge >= 100) {
+      this.activateOverdrive();
+    }
     if (this.overdriveTimer > 0) {
       this.overdriveTimer = Math.max(0, this.overdriveTimer - dt);
-      this.overdriveCharge = (this.overdriveTimer / 6.5) * 100;
+      this.overdriveCharge =
+        (this.overdriveTimer / Math.max(0.1, this.overdriveState.durationActive)) * 100;
+      stepSignatureOverdrive(jet, dt, this.overdriveState, this.createOverdriveHost());
+      if (this.overdriveTimer <= 0) {
+        this.overdriveCharge = 0;
+        this.stealthAlpha = 1;
+        this.syncMusicState();
+      }
+    } else {
+      this.stealthAlpha = Math.min(1, this.stealthAlpha + dt * 3);
     }
 
     if (this.comboTimer > 0) {
@@ -1117,114 +986,168 @@ export class SkyfangGameEngine {
       this.shield = Math.min(this.build.maxShield, this.shield + this.build.shieldRegenRate * dt);
     }
 
-    this.updatePlayerMovement(dt);
-    this.updateWeaponsAndSystems(dt);
-    this.updateWaveSpawner(dt);
-    this.updateRadarLocks(dt);
-    this.updateEnemies(dt);
-    this.updateMissiles(dt);
-    this.updateProjectiles(dt);
-    this.updateFlares(dt);
-    this.updateWarningsAndLasers(dt);
-    this.updateDebris(dt);
-    this.updateParticles(dt);
+    this.ecmJammed = this.bossEcmJamTimer > 0 || this.enemies.some((e) => e.kind === 'ew_jammer');
 
-    this.hudEmitTimer += dt;
+    const mv = {
+      px: this.px,
+      py: this.py,
+      pvx: this.pvx,
+      pvy: this.pvy,
+      bankAngle: this.bankAngle,
+      contrailLeft: this.contrailLeft,
+      contrailRight: this.contrailRight,
+    };
+    this.input.stepMovement(
+      dt,
+      this.worldH,
+      this.jetId,
+      this.build.moveSpeed,
+      this.overdriveTimer > 0,
+      mv,
+    );
+    this.px = mv.px;
+    this.py = mv.py;
+    this.pvx = mv.pvx;
+    this.pvy = mv.pvy;
+    this.bankAngle = mv.bankAngle;
+
+    this.updateWeaponsAndSystems(dt);
+    this.updateExecuteMark(dt);
+    this.updateWaveSpawner(enemyDt);
+    this.updateRadarLocks(dt);
+    this.updateAegisLinks();
+    this.updateEnemies(enemyDt);
+    this.updateBurnZones(enemyDt);
+    this.updateMissiles(dt);
+    this.updateProjectiles(dt, enemyDt);
+    this.updatePickups(dt);
+    this.updateFlares(dt);
+    this.updateWarningsAndLasers(enemyDt);
+    this.updateRwrWarnings();
+    this.vfx.update(dt);
+
+    this.hudEmitTimer += realDt;
     if (this.hudEmitTimer >= 0.08) {
       this.hudEmitTimer = 0;
       this.emitHud(false);
     }
   }
 
-  private updatePlayerMovement(dt: number): void {
-    let kx = 0;
-    let ky = 0;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) kx -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) kx += 1;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) ky -= 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) ky += 1;
+  private getEffectiveEwAuraRadius(): number {
+    if (this.overdriveTimer > 0 && JET_SPECS[this.jetId].overdriveId === 'ew_domain') {
+      return Math.max(360, this.build.ewSlowRadius + 220);
+    }
+    return this.build.ewSlowRadius;
+  }
 
-    const speed = this.build.moveSpeed * (this.overdriveTimer > 0 ? 1.15 : 1);
+  private createOverdriveHost(): OverdriveHost {
+    return {
+      px: this.px,
+      py: this.py,
+      worldH: this.worldH,
+      build: this.build,
+      enemies: this.enemies,
+      enemyBullets: this.enemyBullets,
+      flares: this.flares,
+      vfx: this.vfx,
+      nextId: () => this.nextId++,
+      setStealthAlpha: (a) => {
+        this.stealthAlpha = a;
+      },
+      restoreShield: (amt) => {
+        this.shield = Math.min(this.build.maxShield, this.shield + amt);
+      },
+      addScore: (base) => this.addScore(base),
+      collectValidTargets: () => this.collectValidTargets(),
+      launchMissilesAt: (targets, skipCd) => this.launchMissilesAt(targets, skipCd),
+      spawnHomingMissile: (x, y, ang, eid, pid, dmg, spd, mini) =>
+        this.spawnHomingMissile(x, y, ang, eid, pid, dmg, spd, mini),
+      triggerEmpShockwave: (r, burn) => this.triggerEmpShockwave(r, burn),
+      damageEnemy: (en, dmg, part, crit) => this.damageEnemy(en, dmg, part, crit),
+      damageEnemiesInRadius: (x, y, r, dmg) => this.damageEnemiesInRadius(x, y, r, dmg),
+    };
+  }
 
-    if (kx !== 0 || ky !== 0) {
-      this.pointerActive = false;
-      const len = Math.hypot(kx, ky) || 1;
-      this.pvx = (kx / len) * speed;
-      this.pvy = (ky / len) * speed;
-      this.px += this.pvx * dt;
-      this.py += this.pvy * dt;
-    } else if (this.pointerActive && !this.touchDragging) {
-      const dx = this.pointerTargetX - this.px;
-      const dy = this.pointerTargetY - this.py;
-      const dist = Math.hypot(dx, dy);
-      if (dist > 2) {
-        const step = Math.min(dist, speed * 1.45 * dt);
-        this.pvx = (dx / dist) * (step / dt);
-        this.pvy = (dy / dist) * (step / dt);
-        this.px += (dx / dist) * step;
-        this.py += (dy / dist) * step;
-      } else {
-        this.pvx *= 0.8;
-        this.pvy *= 0.8;
-      }
-    } else if (!this.touchDragging) {
-      this.pvx *= 0.78;
-      this.pvy *= 0.78;
+  private activateOverdrive(): void {
+    const jet = JET_SPECS[this.jetId];
+    const hasResonance = this.hasSynergy('syn_resonance_drive');
+    const duration = this.build.overdriveDuration * (hasResonance ? 1.4 : 1);
+
+    this.overdriveTimer = duration;
+    this.overdriveCharge = 100;
+    this.salvoCooldown = 0;
+    if (hasResonance) {
+      this.shield = Math.min(this.build.maxShield, this.shield + this.build.maxShield * 0.35);
     }
 
-    this.px = Math.max(28, Math.min(PLAYFIELD_W - 28, this.px));
-    this.py = Math.max(66, Math.min(this.worldH - 44, this.py));
+    audio.playOverdriveActivate();
+    this.syncMusicState();
+    this.feel.feedback('medium');
+    this.pushRadio(pickRadioLine('overdrive', jet.overdriveId));
+    this.feel.pushBanner(`OVERDRIVE · ${jet.code}`, jet.overdriveName, jet.overdriveDesc, 'amber', 2.6);
 
-    const targetBank = Math.max(-1, Math.min(1, this.pvx / 280));
-    this.bankAngle += (targetBank - this.bankAngle) * Math.min(1, dt * 11);
-
-    const { w: drawW, h: drawH } = assetManager.getJetDrawSize(this.jetId, 68);
-    const bankShrink = 1 - Math.abs(this.bankAngle) * 0.2;
-    const tipX = drawW * 0.48 * bankShrink;
-    const tipY = this.jetId === 'b21' ? drawH * 0.22 : drawH * 0.26;
-    this.contrailLeft.push({ x: this.px - tipX, y: this.py + tipY, alpha: 0.38 });
-    this.contrailRight.push({ x: this.px + tipX, y: this.py + tipY, alpha: 0.38 });
-
-    for (const trail of [this.contrailLeft, this.contrailRight]) {
-      for (const pt of trail) {
-        pt.y += 195 * dt;
-        pt.alpha -= dt * 1.3;
-      }
-      while (trail.length > 0 && (trail[0].alpha <= 0 || trail.length > 22)) {
-        trail.shift();
-      }
-    }
+    this.overdriveState = triggerSignatureOverdriveStart(jet, duration, this.createOverdriveHost());
+    this.emitHud(true);
   }
 
   private updateWeaponsAndSystems(dt: number): void {
-    const overdriveMul = this.overdriveTimer > 0 ? 1.35 : 1;
+    const jet = JET_SPECS[this.jetId];
+    const odActive = this.overdriveTimer > 0;
+    const rapidMul = this.rapidAmmoTimer > 0 ? 1.45 : 1;
+    const overdriveRateMul =
+      odActive && jet.overdriveId === 'cobra_frenzy' ? 2.0 : odActive ? 1.32 : 1;
+    const forceCrit =
+      odActive && (jet.overdriveId === 'cobra_frenzy' || jet.overdriveId === 'ghost_bullet_time');
+    const critMultBonus = odActive && jet.overdriveId === 'ghost_bullet_time' ? 0.55 : 0;
 
-    // 1. 30mm Rotary Autocannon: alternating left/right gunports + ±1.4° realistic ballistic spread (ZERO stiff railway tracks!)
+    // 1. Primary Cannon (all 7 weaponStyles + flank cannons + Broadside Storm)
     this.cannonTimer -= dt;
     if (this.cannonTimer <= 0) {
-      // Alternating rapid bursts fire twice as rhythmically per gunport while preserving DPS
       const totalBarrels = this.build.cannonSpread;
       const roundsThisPulse = Math.max(1, Math.ceil(totalBarrels / 2));
       const pulseScale = totalBarrels / roundsThisPulse;
-      this.cannonTimer = 1 / (this.build.cannonRate * overdriveMul * pulseScale);
+      this.cannonTimer = 1 / (this.build.cannonRate * overdriveRateMul * rapidMul * pulseScale);
 
       this.cannonBarrelToggle = (this.cannonBarrelToggle + 1) % 2;
-      const speed = 920 + this.build.piercingLevel * 120;
+      this.cannonShotSeq += 1;
+
+      const style = jet.weaponStyle;
+      const speed =
+        style === 'tls_beam'
+          ? 1260
+          : style === 'twin_laser'
+            ? 1220
+            : style === 'rail_dart'
+              ? 1180
+              : style === 'ew_pulse'
+                ? 980
+                : style === 'cluster_cannon'
+                  ? 860
+                  : 920 + this.build.piercingLevel * 100;
+
+      const muzzleCol =
+        style === 'tls_beam'
+          ? 'rgba(255, 86, 102, 0.85)'
+          : style === 'twin_laser'
+            ? 'rgba(92, 240, 214, 0.85)'
+            : style === 'ew_pulse'
+              ? 'rgba(110, 212, 255, 0.85)'
+              : undefined;
 
       for (let i = 0; i < roundsThisPulse; i++) {
-        // Compute gunport lateral offset alternating port/starboard
         const slotIndex = (i * 2 + this.cannonBarrelToggle) % totalBarrels;
         const norm = totalBarrels === 1 ? 0 : slotIndex - (totalBarrels - 1) / 2;
-        const gunX = this.px + norm * 9.5 + (Math.random() - 0.5) * 1.8;
-        const gunY = this.py - 20 - Math.random() * 5;
+        const gunX = this.px + norm * 9.5 + (Math.random() - 0.5) * 1.6;
+        const gunY = this.py - 20 - Math.random() * 4;
+        const fan = totalBarrels > 2 ? norm * 0.026 : 0;
+        const spreadJitter =
+          style === 'autocannon' || style === 'heavy_vulcan'
+            ? (Math.random() - 0.5) * 0.048
+            : (Math.random() - 0.5) * 0.018;
+        const angle = -Math.PI / 2 + fan + spreadJitter;
 
-        // Subtle realistic ±1.4° ballistic dispersion + slight spread fan if upgraded > 2 barrels
-        const fan = totalBarrels > 2 ? norm * 0.028 : 0;
-        const jitter = (Math.random() - 0.5) * 0.048; // ±1.38°
-        const angle = -Math.PI / 2 + fan + jitter;
-
-        const crit = Math.random() < this.build.critChance;
-        const dmg = this.build.cannonDamage * (crit ? this.build.critMultiplier : 1);
+        const crit = forceCrit || Math.random() < this.build.critChance;
+        const dmg = this.build.cannonDamage * (crit ? this.build.critMultiplier + critMultBonus : 1);
 
         this.playerBullets.push({
           x: gunX,
@@ -1234,22 +1157,71 @@ export class SkyfangGameEngine {
           damage: dmg,
           pierceLeft: this.build.piercingLevel,
           crit,
+          weaponStyle: style,
+          splashRadius: style === 'cluster_cannon' ? 34 : 0,
+          life: 2.0,
           hitIds: new Set(),
         });
-
-        // Pointed conical muzzle flash + faint transient cordite smoke wisp
-        this.muzzleFlashes.push({
-          x: gunX,
-          y: gunY - 2,
-          life: 0.036,
-          maxLife: 0.036,
-          length: crit ? 14 : 10.5,
-        });
+        this.vfx.addMuzzleFlash(gunX, gunY - 2, crit ? 14 : 10.5, muzzleCol);
       }
 
-      if (Math.random() < 0.42) {
+      if (style === 'tls_beam' && this.cannonShotSeq % 4 === 0 && this.enemies.length > 0) {
+        const nearest = this.findNearestEnemy(this.px, this.py, 560);
+        for (const side of [-1, 1]) {
+          const ang = -Math.PI / 2 + side * 0.34;
+          this.playerBullets.push({
+            x: this.px + side * 14,
+            y: this.py - 12,
+            vx: Math.cos(ang) * 760,
+            vy: Math.sin(ang) * 760,
+            damage: this.build.cannonDamage * 0.65,
+            pierceLeft: 0,
+            crit: Math.random() < this.build.critChance,
+            weaponStyle: 'tls_beam',
+            isMicroDart: true,
+            homingTargetId: nearest?.id,
+            life: 1.8,
+            hitIds: new Set(),
+          });
+        }
+      }
+
+      const hasBroadside = this.hasSynergy('syn_broadside_storm');
+      if (this.build.flankCannons > 0 || hasBroadside) {
+        const flankAngles = hasBroadside
+          ? [-0.314, 0.314, ...(this.build.flankCannons >= 2 ? [-0.52, 0.52] : [])]
+          : this.build.flankCannons >= 2
+            ? [-0.32, 0.32, -0.52, 0.52]
+            : [-0.4, 0.4];
+
+        if (this.cannonShotSeq % 2 === 0 || hasBroadside) {
+          for (const fa of flankAngles) {
+            const ang = -Math.PI / 2 + fa;
+            const crit = forceCrit || Math.random() < this.build.critChance;
+            const flankDmg =
+              this.build.cannonDamage *
+              (hasBroadside ? 0.85 : 0.72) *
+              (crit ? this.build.critMultiplier + critMultBonus : 1);
+            this.playerBullets.push({
+              x: this.px + Math.sign(fa) * 18,
+              y: this.py - 8,
+              vx: Math.cos(ang) * (speed * 0.94),
+              vy: Math.sin(ang) * (speed * 0.94),
+              damage: flankDmg,
+              pierceLeft: this.build.piercingLevel + (hasBroadside ? 1 : 0),
+              crit,
+              weaponStyle: style,
+              isFlank: true,
+              life: 1.8,
+              hitIds: new Set(),
+            });
+          }
+        }
+      }
+
+      if (Math.random() < 0.38 && (style === 'autocannon' || style === 'heavy_vulcan')) {
         const side = this.cannonBarrelToggle === 0 ? -1 : 1;
-        this.particles.push({
+        this.vfx.addParticle({
           x: this.px + side * 9,
           y: this.py - 18,
           vx: side * (8 + Math.random() * 14),
@@ -1262,49 +1234,64 @@ export class SkyfangGameEngine {
           kind: 'missile_smoke',
         });
       }
-      audio.playCannon(this.build.piercingLevel > 0);
+
+      const soundStyle: CannonSoundStyle =
+        style === 'twin_laser' || style === 'tls_beam' || style === 'ew_pulse'
+          ? 'laser'
+          : style === 'heavy_vulcan' ||
+              style === 'rail_dart' ||
+              style === 'cluster_cannon' ||
+              this.build.piercingLevel > 0
+            ? 'heavy'
+            : 'normal';
+      audio.playCannon(soundStyle);
     }
 
-    for (let i = this.muzzleFlashes.length - 1; i >= 0; i--) {
-      this.muzzleFlashes[i].life -= dt;
-      if (this.muzzleFlashes[i].life <= 0) this.muzzleFlashes.splice(i, 1);
-    }
-
-    // 2. AI Stealth Wingmen autonomous burst fire
+    // 2. AI Stealth Wingmen
     if (this.build.wingmanCount > 0) {
+      const b21Od = odActive && jet.overdriveId === 'carpet_barrage';
+      const wmRateMul = (b21Od ? 2.0 : odActive ? 1.35 : 1) * rapidMul;
+      const wmDmgMul = this.build.wingmanDamageMult * (b21Od ? 1.6 : 1);
       this.wingmanFireTimer -= dt;
       if (this.wingmanFireTimer <= 0) {
-        this.wingmanFireTimer = 0.26 / overdriveMul;
-        const positions = this.getWingmanPositions();
-        for (const wp of positions) {
-          const jitter = (Math.random() - 0.5) * 0.03;
+        this.wingmanFireTimer = 0.26 / wmRateMul;
+        const targetPos = this.hasSynergy('syn_swarm_link') ? this.findPriorityTargetPos() : null;
+        for (const wp of this.getWingmanPositions()) {
+          let ang = -Math.PI / 2 + (Math.random() - 0.5) * 0.03;
+          if (targetPos) {
+            const desired = Math.atan2(targetPos.y - wp.y, targetPos.x - wp.x);
+            ang = -Math.PI / 2 + Math.max(-0.42, Math.min(0.42, desired + Math.PI / 2));
+          }
           this.playerBullets.push({
             x: wp.x,
             y: wp.y - 12,
-            vx: Math.sin(jitter) * 860,
-            vy: -Math.cos(jitter) * 860,
-            damage: this.build.cannonDamage * 0.65,
+            vx: Math.cos(ang) * 860,
+            vy: Math.sin(ang) * 860,
+            damage: this.build.cannonDamage * 0.65 * wmDmgMul,
             pierceLeft: 0,
             crit: false,
+            weaponStyle: jet.weaponStyle,
             isWingman: true,
+            life: 1.8,
             hitIds: new Set(),
           });
         }
+        audio.playCannon('wingman');
       }
     }
 
-    // 3. CIWS Point-Defense Intercept
+    // 3. CIWS Point-Defense + Synergy LINK-05 Iron Dome
     if (this.build.ciwsLevel > 0) {
       this.ciwsTimer -= dt;
       if (this.ciwsTimer <= 0) {
-        const range = 122 + this.build.ciwsLevel * 28;
+        const range = 124 + this.build.ciwsLevel * 28;
         let bestIdx = -1;
         let bestScore = Infinity;
         for (let i = 0; i < this.enemyBullets.length; i++) {
           const eb = this.enemyBullets[i];
           const d = Math.hypot(eb.x - this.px, eb.y - this.py);
           if (d <= range) {
-            const weight = eb.kind === 'missile' ? d * 0.45 : d;
+            const weight = eb.kind === 'missile' ? d * 0.42 : d;
             if (weight < bestScore) {
               bestScore = weight;
               bestIdx = i;
@@ -1314,9 +1301,9 @@ export class SkyfangGameEngine {
         if (bestIdx >= 0) {
           const target = this.enemyBullets[bestIdx];
           this.enemyBullets.splice(bestIdx, 1);
-          this.ciwsBursts.push({ x1: this.px, y1: this.py - 6, x2: target.x, y2: target.y, life: 0.08 });
-          this.spawnRicochetSparks(target.x, target.y, 0, -1, 5);
-          this.particles.push({
+          this.vfx.addCiwsBurst(this.px, this.py - 6, target.x, target.y);
+          this.vfx.spawnRicochetSparks(target.x, target.y, 0, -1, 5);
+          this.vfx.addParticle({
             x: target.x,
             y: target.y,
             vx: 0,
@@ -1329,49 +1316,84 @@ export class SkyfangGameEngine {
             kind: 'smoke',
           });
           audio.playCiws();
-          this.addScore(35);
-          this.ciwsTimer = Math.max(0.11, 0.36 - this.build.ciwsLevel * 0.085);
+          this.addScore(40);
+          this.ciwsTimer = Math.max(0.1, 0.35 - this.build.ciwsLevel * 0.075);
+
+          if (this.hasSynergy('syn_iron_dome')) {
+            const validTargets = this.collectValidTargets();
+            let nearest = validTargets[0];
+            let bestD = Infinity;
+            for (const cand of validTargets) {
+              const d = Math.hypot(cand.x - this.px, cand.y - this.py);
+              if (d < bestD) {
+                bestD = d;
+                nearest = cand;
+              }
+            }
+            if (nearest) {
+              this.spawnHomingMissile(
+                this.px,
+                this.py - 12,
+                -Math.PI / 2 + (Math.random() - 0.5) * 0.7,
+                nearest.enemyId,
+                nearest.partId,
+                this.build.missileDamage * 0.72,
+                680,
+                true,
+              );
+            }
+          }
         }
       }
     }
 
-    // 4. Periodic EMP pulse if unlocked
+    // 4. Periodic EMP pulse
     if (this.build.empLevel > 0) {
       this.empTimer -= dt;
       if (this.empTimer <= 0) {
         this.empTimer = Math.max(5.5, 11 - this.build.empLevel * 2.5);
-        this.triggerEmpShockwave(165 + this.build.empLevel * 45);
+        this.triggerEmpShockwave(170 + this.build.empLevel * 45, false);
       }
-    }
-
-    for (let i = this.ciwsBursts.length - 1; i >= 0; i--) {
-      this.ciwsBursts[i].life -= dt;
-      if (this.ciwsBursts[i].life <= 0) this.ciwsBursts.splice(i, 1);
     }
   }
 
-  private triggerEmpShockwave(radius: number): void {
+  private triggerEmpShockwave(radius: number, withBurnAndStun: boolean): void {
+    this.vfx.spawnShockwave(
+      this.px,
+      this.py,
+      radius,
+      withBurnAndStun ? '#ff9d42' : '#7aeaff',
+      0.38,
+      2.6,
+    );
     let cleared = 0;
     for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
       const eb = this.enemyBullets[i];
       if (Math.hypot(eb.x - this.px, eb.y - this.py) <= radius) {
-        this.spawnRicochetSparks(eb.x, eb.y, 0, -1, 3);
+        this.vfx.spawnRicochetSparks(eb.x, eb.y, 0, -1, 3);
         this.enemyBullets.splice(i, 1);
         cleared += 1;
       }
     }
-    for (const en of this.enemies) {
-      if (Math.hypot(en.x - this.px, en.y - this.py) <= radius + 40) {
-        this.damageEnemy(en, 35 * this.build.empLevel, undefined);
+    const baseDmg = Math.max(35, 35 * Math.max(1, this.build.empLevel));
+    for (const en of [...this.enemies]) {
+      if (!this.enemies.includes(en)) continue;
+      if (Math.hypot(en.x - this.px, en.y - this.py) <= radius + en.radius) {
+        if (withBurnAndStun) {
+          en.stunTimer = Math.max(en.stunTimer, 2.0);
+          en.burnTimer = Math.max(en.burnTimer, 3.5);
+          en.burnDps = Math.max(en.burnDps, 26);
+        }
+        const alivePart = en.parts?.find((p) => !p.destroyed);
+        this.damageEnemy(en, baseDmg, alivePart);
       }
     }
     if (cleared > 0) {
-      this.pushAwacs('AWACS 天眼', 'info', `EMP 电磁反制触发，震毁 ${cleared} 枚近距弹药。`);
+      this.pushAwacs('AWACS 天眼', 'CH-01 战术总频', 'info', `EMP 电磁反制触发，震毁 ${cleared} 枚近距弹药。`);
     }
   }
 
   private getWingmanPositions(): Array<{ x: number; y: number }> {
-    const count = this.build.wingmanCount;
     const offsets: Array<[number, number]> = [
       [-54, 22],
       [54, 22],
@@ -1379,24 +1401,58 @@ export class SkyfangGameEngine {
       [86, 42],
     ];
     const result: Array<{ x: number; y: number }> = [];
-    for (let i = 0; i < Math.min(count, offsets.length); i++) {
+    for (let i = 0; i < Math.min(this.build.wingmanCount, offsets.length); i++) {
       const [ox, oy] = offsets[i];
       result.push({
         x: Math.max(20, Math.min(PLAYFIELD_W - 20, this.px + ox)),
-        y: Math.max(50, Math.min(this.worldH - 30, this.py + oy + Math.sin(this.durationSec * 4 + i) * 3.5)),
+        y: Math.max(
+          50,
+          Math.min(this.worldH - 30, this.py + oy + Math.sin(this.durationSec * 4 + i) * 3.5),
+        ),
       });
     }
     return result;
+  }
+
+  private findNearestEnemy(x: number, y: number, maxRange: number): EnemyEntity | null {
+    let best: EnemyEntity | null = null;
+    let bestDist = maxRange;
+    for (const en of this.enemies) {
+      if (en.y < -10 || en.y > this.worldH + 10) continue;
+      const d = Math.hypot(en.x - x, en.y - y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = en;
+      }
+    }
+    return best;
+  }
+
+  private findPriorityTargetPos(): { x: number; y: number } | null {
+    if (this.executeMark) {
+      const en = this.enemies.find((e) => e.id === this.executeMark!.enemyId);
+      if (en) {
+        if (this.executeMark.partId && en.parts) {
+          const p = en.parts.find((pp) => pp.id === this.executeMark!.partId && !pp.destroyed);
+          if (p) return getBossPartPosition(en, p);
+        }
+        return { x: en.x, y: en.y };
+      }
+    }
+    const nearest = this.findNearestEnemy(this.px, this.py, 520);
+    return nearest ? { x: nearest.x, y: nearest.y } : null;
   }
 
   private collectValidTargets(): Array<{ enemyId: number; partId?: string; x: number; y: number }> {
     const out: Array<{ enemyId: number; partId?: string; x: number; y: number }> = [];
     for (const en of this.enemies) {
       if (en.y < -10 || en.y > this.worldH + 10) continue;
+      if (en.kind === 'stealth_striker' && en.stealthAlpha < 0.55) continue;
+
       if (en.parts && en.parts.length > 0) {
         for (const part of en.parts) {
           if (part.destroyed) continue;
-          const pos = this.getBossPartPos(en, part);
+          const pos = getBossPartPosition(en, part);
           out.push({ enemyId: en.id, partId: part.id, x: pos.x, y: pos.y });
         }
       } else {
@@ -1406,7 +1462,69 @@ export class SkyfangGameEngine {
     return out;
   }
 
+  private updateExecuteMark(dt: number): void {
+    const hasGhostHunter = this.hasSynergy('syn_ghost_hunter');
+    if (!hasGhostHunter && this.build.executeMarkLevel <= 0) {
+      this.executeMark = null;
+      return;
+    }
+
+    if (this.executeMark) {
+      this.executeMark.timer -= dt;
+      const en = this.enemies.find((e) => e.id === this.executeMark!.enemyId);
+      const validPart =
+        !this.executeMark.partId ||
+        Boolean(en?.parts?.some((p) => p.id === this.executeMark!.partId && !p.destroyed));
+      if (!en || !validPart || this.executeMark.timer <= 0) {
+        this.executeMark = null;
+      }
+    }
+
+    this.executeMarkCooldown -= dt;
+    if (!this.executeMark && this.executeMarkCooldown <= 0 && this.enemies.length > 0) {
+      let best: { enemyId: number; partId?: string; hp: number } | null = null;
+      for (const en of this.enemies) {
+        if (en.y < 10 || en.y > this.worldH - 20) continue;
+        if (en.parts && en.parts.length > 0) {
+          for (const p of en.parts) {
+            if (!p.destroyed && (!best || p.hp > best.hp)) {
+              best = { enemyId: en.id, partId: p.id, hp: p.hp };
+            }
+          }
+        } else if (!best || en.hp > best.hp) {
+          best = { enemyId: en.id, hp: en.hp };
+        }
+      }
+      if (best) {
+        this.executeMark = {
+          enemyId: best.enemyId,
+          partId: best.partId,
+          guaranteedCrit: hasGhostHunter,
+          timer: hasGhostHunter ? 3.5 : 4.2,
+        };
+        this.executeMarkCooldown = hasGhostHunter
+          ? 3.5
+          : Math.max(3.6, 5.2 - this.build.executeMarkLevel * 0.7);
+      }
+    }
+  }
+
   private updateRadarLocks(dt: number): void {
+    // Radar sweep de-cloaks Stealth Strikers in its scan beam
+    const sweepA = -Math.PI / 2 + Math.sin(this.radarSweepPhase) * 0.42;
+    for (const en of this.enemies) {
+      if (en.kind === 'stealth_striker' && en.stealthAlpha < 0.85 && en.y > 0 && en.y < this.py + 40) {
+        let diff = Math.atan2(en.y - this.py, en.x - this.px) - sweepA;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) <= 0.24) {
+          en.revealTimer = 1.9;
+          en.stealthAlpha = 1;
+          this.feel.spawnCallout(en.x, en.y - 26, 'DETECT', '#6be5ff', 0.9, 0.55);
+        }
+      }
+    }
+
     this.locks = this.locks.filter((l) => {
       const en = this.enemies.find((e) => e.id === l.enemyId);
       if (!en) return false;
@@ -1418,16 +1536,20 @@ export class SkyfangGameEngine {
     });
 
     for (const l of this.locks) {
-      if (l.progress < 1) {
-        l.progress = Math.min(1, l.progress + dt * 5.2);
-      }
+      if (l.progress < 1) l.progress = Math.min(1, l.progress + dt * 5.2);
     }
 
     const targets = this.collectValidTargets();
     if (targets.length === 0) return;
 
-    const lockRate = this.build.lockSpeed * (this.overdriveTimer > 0 ? 1.5 : 1);
-    this.lockScanAccum += dt * lockRate;
+    const jamMult = this.ecmJammed ? 1 - 0.42 * (1 - this.build.ewJamResist) : 1;
+    const odMult =
+      this.overdriveTimer > 0 && JET_SPECS[this.jetId].overdriveId === 'phantom_salvo'
+        ? 2.2
+        : this.overdriveTimer > 0
+          ? 1.5
+          : 1;
+    this.lockScanAccum += dt * this.build.lockSpeed * jamMult * odMult;
 
     while (this.lockScanAccum >= 1 && this.locks.length < this.build.maxLocks) {
       this.lockScanAccum -= 1;
@@ -1449,12 +1571,7 @@ export class SkyfangGameEngine {
       }
       if (best) {
         const order = this.locks.length + 1;
-        this.locks.push({
-          enemyId: best.enemyId,
-          partId: best.partId,
-          progress: 0.45,
-          order,
-        });
+        this.locks.push({ enemyId: best.enemyId, partId: best.partId, progress: 0.45, order });
         audio.playRadarLock(order);
       }
     }
@@ -1467,33 +1584,64 @@ export class SkyfangGameEngine {
     }
   }
 
-  private launchMissilesAt(targets: Array<{ enemyId: number; partId?: string }>): void {
-    this.salvoCooldown = this.salvoCooldownMax;
-    const count = targets.length;
-    audio.playMissileSalvo(count);
+  private spawnHomingMissile(
+    x: number,
+    y: number,
+    fanAngle: number,
+    targetEnemyId: number,
+    targetPartId: string | undefined,
+    damage: number,
+    speed: number,
+    isMini = false,
+  ): void {
+    const initSpeed = isMini ? 260 : 235;
+    this.missiles.push({
+      x,
+      y,
+      vx: Math.cos(fanAngle) * initSpeed,
+      vy: Math.sin(fanAngle) * initSpeed,
+      speed,
+      damage,
+      blastRadius: isMini
+        ? Math.max(26, this.build.missileBlastRadius * 0.65)
+        : this.build.missileBlastRadius,
+      targetEnemyId,
+      targetPartId,
+      life: 3.4,
+      trail: [{ x, y, age: 0 }],
+      cluster: this.build.missileCluster,
+      isMini,
+    });
+  }
 
-    for (let i = 0; i < count; i++) {
+  private launchMissilesAt(
+    targets: Array<{ enemyId: number; partId?: string }>,
+    skipCooldown = false,
+  ): void {
+    if (!skipCooldown) this.salvoCooldown = this.salvoCooldownMax;
+
+    const launchList = [...targets];
+    for (let b = 0; b < this.build.missileSalvoBonus && targets.length > 0; b++) {
+      launchList.push(targets[b % targets.length]);
+    }
+    audio.playMissileSalvo(launchList.length);
+
+    for (let i = 0; i < launchList.length; i++) {
       const side = i % 2 === 0 ? -1 : 1;
-      const fanAngle = -Math.PI / 2 + side * (0.44 + (i % 4) * 0.17);
-      const initSpeed = 230 + (i % 3) * 28;
+      const fanAngle = -Math.PI / 2 + side * (0.42 + (i % 4) * 0.16);
       const sx = this.px + side * (16 + (i % 3) * 5);
       const sy = this.py + 6;
-      this.missiles.push({
-        x: sx,
-        y: sy,
-        vx: Math.cos(fanAngle) * initSpeed,
-        vy: Math.sin(fanAngle) * initSpeed,
-        speed: 605,
-        damage: this.build.missileDamage,
-        blastRadius: this.build.missileBlastRadius,
-        targetEnemyId: targets[i].enemyId,
-        targetPartId: targets[i].partId,
-        life: 3.4,
-        trail: [{ x: sx, y: sy, age: 0 }],
-        cluster: this.build.missileCluster,
-      });
-      // Faint wispy rocket ignition puff at launch rail
-      this.particles.push({
+      this.spawnHomingMissile(
+        sx,
+        sy,
+        fanAngle,
+        launchList[i].enemyId,
+        launchList[i].partId,
+        this.build.missileDamage,
+        615,
+        false,
+      );
+      this.vfx.addParticle({
         x: sx,
         y: sy + 4,
         vx: side * 22 + (Math.random() - 0.5) * 14,
@@ -1504,6 +1652,22 @@ export class SkyfangGameEngine {
         maxLife: 0.34,
         color: 'rgba(222, 228, 236, 0.34)',
         kind: 'missile_smoke',
+      });
+    }
+
+    if (this.hasSynergy('syn_swarm_link') && this.build.wingmanCount > 0 && targets.length > 0) {
+      this.getWingmanPositions().forEach((wp, idx) => {
+        const tgt = targets[idx % targets.length];
+        this.spawnHomingMissile(
+          wp.x,
+          wp.y - 6,
+          -Math.PI / 2 + (idx % 2 === 0 ? -0.3 : 0.3),
+          tgt.enemyId,
+          tgt.partId,
+          this.build.missileDamage * 0.62 * this.build.wingmanDamageMult,
+          650,
+          true,
+        );
       });
     }
   }
@@ -1539,23 +1703,16 @@ export class SkyfangGameEngine {
       }
 
       if (targetEn) {
-        if (targetPart) {
-          const pos = this.getBossPartPos(targetEn, targetPart);
-          tx = pos.x;
-          ty = pos.y;
-        } else {
-          tx = targetEn.x;
-          ty = targetEn.y;
-        }
-
+        const pos = targetPart ? getBossPartPosition(targetEn, targetPart) : targetEn;
+        tx = pos.x;
+        ty = pos.y;
         const desired = Math.atan2(ty - m.y, tx - m.x);
         const current = Math.atan2(m.vy, m.vx);
         let diff = desired - current;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        const turnRate = 9.8 * dt;
-        const nextAngle = current + Math.max(-turnRate, Math.min(turnRate, diff));
-        const nextSpeed = Math.min(m.speed, Math.hypot(m.vx, m.vy) + 660 * dt);
+        const nextAngle = current + Math.max(-10.2 * dt, Math.min(10.2 * dt, diff));
+        const nextSpeed = Math.min(m.speed, Math.hypot(m.vx, m.vy) + 680 * dt);
         m.vx = Math.cos(nextAngle) * nextSpeed;
         m.vy = Math.sin(nextAngle) * nextSpeed;
       }
@@ -1563,28 +1720,24 @@ export class SkyfangGameEngine {
       m.x += m.vx * dt;
       m.y += m.vy * dt;
 
-      // Update continuous tapered smoke ribbon polyline points
       const ang = Math.atan2(m.vy, m.vx);
       const maxTrailAge = 0.58;
       for (const pt of m.trail) {
         pt.age += dt;
         pt.y += 32 * dt;
       }
-      m.trail.push({
-        x: m.x - Math.cos(ang) * 8.5,
-        y: m.y - Math.sin(ang) * 8.5,
-        age: 0,
-      });
+      m.trail.push({ x: m.x - Math.cos(ang) * 8.5, y: m.y - Math.sin(ang) * 8.5, age: 0 });
       while (m.trail.length > 0 && (m.trail[0].age > maxTrailAge || m.trail.length > 42)) {
         m.trail.shift();
       }
 
       let hit = false;
-      for (const en of this.enemies) {
+      for (const en of [...this.enemies]) {
+        if (!this.enemies.includes(en)) continue;
         if (en.parts && en.parts.length > 0) {
           for (const part of en.parts) {
             if (part.destroyed) continue;
-            const pos = this.getBossPartPos(en, part);
+            const pos = getBossPartPosition(en, part);
             if (Math.hypot(m.x - pos.x, m.y - pos.y) <= part.radius + 14) {
               this.explodeMissile(m, pos.x, pos.y, en, part);
               hit = true;
@@ -1599,25 +1752,8 @@ export class SkyfangGameEngine {
       }
 
       if (hit) {
-        if (m.trail.length > 1) {
-          this.lingeringTrails.push({ pts: m.trail, maxAge: maxTrailAge, baseWidth: 6.2 });
-        }
+        this.vfx.addLingeringTrail(m.trail, maxTrailAge, m.isMini ? 4.4 : 6.2, 'player');
         this.missiles.splice(i, 1);
-      }
-    }
-
-    // Age & fade lingering smoke ribbons after missile impacts
-    for (let i = this.lingeringTrails.length - 1; i >= 0; i--) {
-      const r = this.lingeringTrails[i];
-      for (const pt of r.pts) {
-        pt.age += dt;
-        pt.y += 32 * dt;
-      }
-      while (r.pts.length > 0 && r.pts[0].age > r.maxAge) {
-        r.pts.shift();
-      }
-      if (r.pts.length < 2) {
-        this.lingeringTrails.splice(i, 1);
       }
     }
   }
@@ -1629,18 +1765,25 @@ export class SkyfangGameEngine {
     primaryEnemy: EnemyEntity,
     primaryPart?: BossPartState,
   ): void {
-    this.damageEnemy(primaryEnemy, m.damage, primaryPart);
-    this.spawnExplosion(ex, ey, m.blastRadius > 52 ? 'medium' : 'small');
+    this.damageEnemy(primaryEnemy, m.damage, primaryPart, false, true);
+    if (this.build.incendiaryLevel > 0) {
+      primaryEnemy.burnTimer = Math.max(primaryEnemy.burnTimer, 3.0);
+      primaryEnemy.burnDps = Math.max(primaryEnemy.burnDps, 14 * this.build.incendiaryLevel);
+    }
+
+    this.vfx.spawnExplosion(ex, ey, m.blastRadius > 52 ? 'medium' : 'small');
 
     if (m.blastRadius > 32) {
-      for (const en of this.enemies) {
+      for (const en of [...this.enemies]) {
+        if (!this.enemies.includes(en)) continue;
         if (en.id === primaryEnemy.id && !en.parts) continue;
         if (en.parts) {
           for (const p of en.parts) {
             if (p.destroyed || (en.id === primaryEnemy.id && p.id === primaryPart?.id)) continue;
-            const pos = this.getBossPartPos(en, p);
+            const pos = getBossPartPosition(en, p);
             if (Math.hypot(pos.x - ex, pos.y - ey) <= m.blastRadius + p.radius) {
               this.damageEnemy(en, m.damage * 0.55, p);
+              if (!this.enemies.includes(en)) break;
             }
           }
         } else if (Math.hypot(en.x - ex, en.y - ey) <= m.blastRadius + en.radius) {
@@ -1648,15 +1791,88 @@ export class SkyfangGameEngine {
         }
       }
     }
+
+    if (this.hasSynergy('syn_scorched_sky')) {
+      if (this.burnZones.length >= 10) this.burnZones.shift();
+      this.burnZones.push({
+        x: ex,
+        y: ey,
+        radius: Math.max(46, m.blastRadius * 0.85),
+        dps: Math.max(24, this.build.missileDamage * 0.45),
+        life: 2.6,
+        maxLife: 2.6,
+        tickAccum: 0,
+      });
+    }
+  }
+
+  private damageEnemiesInRadius(x: number, y: number, radius: number, damage: number): void {
+    for (const en of [...this.enemies]) {
+      if (!this.enemies.includes(en)) continue;
+      if (en.parts) {
+        for (const p of en.parts) {
+          if (p.destroyed) continue;
+          const pos = getBossPartPosition(en, p);
+          if (Math.hypot(pos.x - x, pos.y - y) <= radius + p.radius) {
+            this.damageEnemy(en, damage, p);
+            if (!this.enemies.includes(en)) break;
+          }
+        }
+      } else if (Math.hypot(en.x - x, en.y - y) <= radius + en.radius) {
+        this.damageEnemy(en, damage, undefined);
+      }
+    }
+  }
+
+  private updateBurnZones(dt: number): void {
+    for (let i = this.burnZones.length - 1; i >= 0; i--) {
+      const bz = this.burnZones[i];
+      bz.life -= dt;
+      bz.tickAccum += dt;
+      if (bz.tickAccum >= 0.25) {
+        const tickDmg = bz.dps * bz.tickAccum;
+        bz.tickAccum = 0;
+        this.damageEnemiesInRadius(bz.x, bz.y, bz.radius, tickDmg);
+      }
+      if (bz.life <= 0) this.burnZones.splice(i, 1);
+    }
   }
 
   private updateWaveSpawner(dt: number): void {
     if (this.waveSpawnQueue.length > 0) {
       this.waveElapsed += dt;
       while (this.waveSpawnQueue.length > 0 && this.waveSpawnQueue[0].delay <= this.waveElapsed) {
-        const item = this.waveSpawnQueue.shift()!;
-        this.spawnEnemy(item.kind, item.x);
+        const ev = this.waveSpawnQueue.shift()!;
+        const en = createEnemyEntity(
+          ev,
+          this.nextId++,
+          this.globalWave,
+          this.endlessMode,
+          this.getDifficultyConfig(),
+          this.runRng,
+        );
+        this.enemies.push(en);
+
+        if (ev.kind === 'cruise_missile') {
+          this.cruiseTelegraphs.push({ x: ev.x, timer: 1.05, duration: 1.05 });
+        } else if (ev.kind === 'supply_transport') {
+          this.pushRadio(pickRadioLine('supply_incoming'));
+          this.feel.pushBanner(
+            'PRIORITY INTERCEPT',
+            '敌方补给运输机横穿空域',
+            '击落必定掉落战地修复、超载核心与功勋补给箱',
+            'amber',
+            2.4,
+          );
+        } else if (ev.kind === 'elite_leader') {
+          this.syncMusicState();
+        }
       }
+    }
+
+    for (let i = this.cruiseTelegraphs.length - 1; i >= 0; i--) {
+      this.cruiseTelegraphs[i].timer -= dt;
+      if (this.cruiseTelegraphs[i].timer <= 0) this.cruiseTelegraphs.splice(i, 1);
     }
 
     if (this.waveSpawnQueue.length === 0 && this.enemies.length === 0) {
@@ -1664,85 +1880,178 @@ export class SkyfangGameEngine {
       if (this.waveTransitionDelay >= 1.1) {
         this.waveTransitionDelay = 0;
 
-        if (!this.endlessMode && this.theaterIndex === THEATERS.length - 1 && this.waveInTheater === 5) {
+        if (this.build.nanobotHealPerWave > 0 && this.hull < this.build.maxHull) {
+          this.hull = Math.min(this.build.maxHull, this.hull + this.build.nanobotHealPerWave);
+          this.feel.spawnCallout(
+            this.px,
+            this.py - 30,
+            `+${this.build.nanobotHealPerWave} NANO`,
+            '#5ee09b',
+            0.95,
+            0.75,
+          );
+        }
+
+        const isLastTheater = this.theaterSeqIdx >= this.theaterSequence.length - 1;
+        if (!this.endlessMode && this.waveInTheater === 5 && isLastTheater) {
           this.finishRun(true);
           return;
         }
-
-        this.openAirdropSelection();
+        this.openAirdropSelection(false);
       }
     }
   }
 
-  private openAirdropSelection(): void {
-    const slotCount = 3 + this.saveRef.hangar.airdropSlots;
-    const eligible = AIRDROP_UPGRADES.filter((u) => {
-      if (u.maxStacks === 0) return true;
-      return (this.upgradeCounts.get(u.id) ?? 0) < u.maxStacks;
+  private openAirdropSelection(isBossRushPack = false, excludeIds?: Set<string>): void {
+    const chosen = rollAirdropChoices({
+      slotCount: 3 + (this.saveRef.hangar.airdropSlots ?? 0),
+      upgradeCounts: this.upgradeCounts,
+      globalWave: this.globalWave,
+      endlessMode: this.endlessMode,
+      dailyMods: this.dailyMods,
+      rng: this.runRng,
+      excludeIds,
     });
 
-    const nonOc = eligible.filter((u) => u.category !== 'overclock');
-    const oc = eligible.filter((u) => u.category === 'overclock');
-
-    const shuffle = <T,>(arr: T[]): T[] => {
-      const a = [...arr];
-      for (let i = a.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [a[i], a[j]] = [a[j], a[i]];
-      }
-      return a;
-    };
-
-    const chosen: UpgradeDef[] = [];
-    const shuffledMain = shuffle(nonOc);
-    const shuffledOc = shuffle(oc);
-
-    const wantOc = this.globalWave >= 4 || shuffledMain.length < slotCount ? 1 : 0;
-    for (let i = 0; i < Math.min(slotCount - wantOc, shuffledMain.length); i++) {
-      chosen.push(shuffledMain[i]);
-    }
-    let ocIdx = 0;
-    while (chosen.length < slotCount && ocIdx < shuffledOc.length) {
-      chosen.push(shuffledOc[ocIdx++]);
-    }
+    const theater = this.getActiveTheater();
+    const waveLabel = isBossRushPack
+      ? `战前战术整备 · 剩余 ${this.bossRushPacksRemaining} 组模块`
+      : this.gameMode === 'boss_rush'
+        ? `斩首战果整备 · 已击败 ${this.theaterSeqIdx + 1}/6 旗舰`
+        : `${theater.name} · 第 ${this.waveInTheater}/5 波肃清`;
 
     this.pendingAirdropChoices = chosen;
     this.mode = 'airdrop';
     this.emitHud(true);
-    this.callbacks.onAirdropReady(chosen);
+
+    this.callbacks.onAirdropReady({
+      choices: chosen,
+      rerollsLeft: this.rerollsLeft,
+      waveLabel,
+      isBossRushPack: isBossRushPack || undefined,
+      packRemaining: isBossRushPack ? this.bossRushPacksRemaining : undefined,
+      ownedIds: Array.from(this.upgradeCounts.keys()),
+      activeSynergies: [...this.build.activeSynergies],
+    });
   }
 
-  private getBossPartPos(boss: EnemyEntity, part: BossPartState): { x: number; y: number } {
-    if (boss.dualAce) {
-      const t = boss.age * 1.45 + part.phaseOffset;
-      return {
-        x: PLAYFIELD_W / 2 + Math.sin(t) * 168,
-        y: 168 + Math.cos(t * 1.35) * 58,
-      };
+  private updateAegisLinks(): void {
+    const aegisList = this.enemies.filter((e) => e.kind === 'aegis_drone');
+    for (const en of this.enemies) {
+      en.shieldedByAegis = false;
+      en.aegisSourceId = undefined;
+      if (
+        aegisList.length === 0 ||
+        en.kind === 'aegis_drone' ||
+        en.kind === 'cruise_missile' ||
+        en.kind === 'supply_transport'
+      ) {
+        continue;
+      }
+      for (const drone of aegisList) {
+        if (Math.hypot(en.x - drone.x, en.y - drone.y) <= 175) {
+          en.shieldedByAegis = true;
+          en.aegisSourceId = drone.id;
+          break;
+        }
+      }
     }
+  }
+
+  private createEnemyBehaviorCallbacks(): EnemyBehaviorCallbacks {
     return {
-      x: boss.x + part.offsetX,
-      y: boss.y + part.offsetY,
+      nextId: () => this.nextId++,
+      getPlayerPos: () => ({ x: this.px, y: this.py }),
+      getWorldH: () => this.worldH,
+      getGlobalWave: () => this.globalWave,
+      getDifficulty: () => this.getDifficultyConfig(),
+      getDamageMult: () => (this.dailyMods.has('glass_skies') ? 1.45 : 1),
+      countBossDrones: () => this.enemies.filter((e) => e.kind === 'drone_swarm').length,
+      fireBullet: (b) => {
+        this.enemyBullets.push({ ...b, id: this.nextId++, grazed: false });
+      },
+      spawnMissile: (x, y, speed, damage) => this.spawnEnemyHomingMissile(x, y, speed, damage),
+      spawnTelegraphLaser: (ownerId, x1, y1, tx, ty, width, color, duration, damage) =>
+        this.spawnTelegraphLaser(ownerId, x1, y1, tx, ty, width, color, duration, damage),
+      spawnDroneEscort: (x, y) => {
+        this.enemies.push(
+          createEnemyEntity(
+            { delay: 0, kind: 'drone_swarm', x, y, pattern: 'sine' },
+            this.nextId++,
+            this.globalWave,
+            this.endlessMode,
+            this.getDifficultyConfig(),
+            this.runRng,
+          ),
+        );
+      },
+      triggerBossEcmPulse: (x, y) => {
+        this.bossEcmJamTimer = Math.max(this.bossEcmJamTimer, 4.2);
+        this.vfx.spawnShockwave(x, y, 280, '#f0a43c', 0.55, 2.2);
+        this.pushAwacs(
+          'AWACS 天眼',
+          'CH-12 电子告警',
+          'alert',
+          '敌旗舰发射全频阻塞脉冲！雷达锁定速率受限！',
+        );
+      },
+      spawnParticle: (p) => this.vfx.addParticle(p),
+      onBossPhaseShift: (boss, newPhase) => this.handleBossPhaseShift(boss, newPhase),
     };
   }
 
+  private handleBossPhaseShift(boss: EnemyEntity, newPhase: number): void {
+    const theater = this.getActiveTheater();
+    this.feel.triggerHitStop(0.09, 0.05);
+    this.feel.addTrauma(0.66);
+    this.feel.triggerFlash(0.24, '#ffd4a0');
+    this.vfx.spawnShockwave(boss.x, boss.y, 260, '#ff7a48', 0.5, 2.8);
+
+    for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
+      if (Math.hypot(this.enemyBullets[i].x - this.px, this.enemyBullets[i].y - this.py) <= 170) {
+        this.enemyBullets.splice(i, 1);
+      }
+    }
+
+    this.pushRadio(pickRadioLine('boss_phase', `${theater.boss.id}_p${newPhase}`));
+    const phaseTitle = newPhase === 3 ? 'PHASE III · CRITICAL OVERLOAD' : 'PHASE II · ENGAGED';
+    const subLine =
+      newPhase === 3
+        ? (theater.boss.phase3Line ?? '敌旗舰核心临界过载，弹幕烈度全面提升！')
+        : theater.boss.phase2Line;
+    this.feel.pushBanner(phaseTitle, theater.boss.name, subLine, 'alert', 3.1);
+  }
+
   private updateEnemies(dt: number): void {
+    const cb = this.createEnemyBehaviorCallbacks();
+    const jetHitbox = JET_SPECS[this.jetId].hitboxRadius * (this.stealthAlpha < 0.7 ? 0.65 : 1);
+
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const en = this.enemies[i];
+      if (!en) continue;
+
       en.age += dt;
       if (en.flash > 0) en.flash = Math.max(0, en.flash - dt * 6);
+      if (en.stunTimer > 0) en.stunTimer = Math.max(0, en.stunTimer - dt);
+
+      if (en.burnTimer > 0) {
+        en.burnTimer = Math.max(0, en.burnTimer - dt);
+        const burnDmg = en.burnDps * dt;
+        const alivePart = en.parts?.find((p) => !p.destroyed);
+        this.damageEnemy(en, burnDmg, alivePart, false, false, true);
+        if (!this.enemies.includes(en)) continue;
+      }
 
       if (en.kind === 'boss') {
-        this.updateBossBehavior(en, dt);
+        updateBossEntity(en, dt, cb);
         continue;
       }
 
-      // Damaged enemy aircraft trail continuous diagonal dark engine smoke plumes
-      if (en.hp < en.maxHp * 0.55) {
+      if (en.hp < en.maxHp * 0.55 && en.kind !== 'drone_swarm' && en.kind !== 'cruise_missile') {
         en.damageSmokeTimer -= dt;
         if (en.damageSmokeTimer <= 0) {
           en.damageSmokeTimer = 0.055;
-          this.particles.push({
+          this.vfx.addParticle({
             x: en.x + (Math.random() - 0.5) * 10,
             y: en.y - 10,
             vx: -14 + (Math.random() - 0.5) * 16,
@@ -1757,201 +2066,27 @@ export class SkyfangGameEngine {
         }
       }
 
-      if (en.kind === 'interceptor') {
-        en.x += (en.vx + Math.sin(en.age * 3 + en.patternSeed) * 65) * dt;
-        en.y += en.vy * dt;
-        en.fireTimer -= dt;
-        if (en.fireTimer <= 0 && en.y > 40 && en.y < this.worldH - 180) {
-          en.fireTimer = Math.max(1.15, 2.0 - this.globalWave * 0.035);
-          this.fireAimedBullet(en.x, en.y + 20, 270, 11, 'tracer');
-        }
-      } else if (en.kind === 'bomber') {
-        en.x += Math.sin(en.age * 1.4 + en.patternSeed) * 48 * dt;
-        en.y += (en.y < 180 ? en.vy : en.vy * 0.55) * dt;
-        en.fireTimer -= dt;
-        if (en.fireTimer <= 0 && en.y > 35 && en.y < this.worldH - 200) {
-          en.fireTimer = Math.max(1.5, 2.35 - this.globalWave * 0.03);
-          for (const angOff of [-0.26, 0, 0.26]) {
-            const ang = Math.PI / 2 + angOff;
-            this.enemyBullets.push({
-              id: this.nextId++,
-              x: en.x,
-              y: en.y + 24,
-              vx: Math.cos(ang) * 220,
-              vy: Math.sin(ang) * 220,
-              radius: 4.5,
-              damage: 13,
-              kind: 'flak',
-              life: 6,
-              grazed: false,
-            });
-          }
-          if (Math.random() < 0.65) {
-            this.spawnEnemyHomingMissile(en.x, en.y + 26, 218, 16);
-          }
-        }
-      } else if (en.kind === 'ace_fox') {
-        en.x += Math.sin(en.age * 2.5 + en.patternSeed) * 145 * dt;
-        en.y += (en.y < 210 ? en.vy : 26) * dt;
-        en.fireTimer -= dt;
-        if (en.fireTimer <= 0 && en.y > 45 && en.y < this.worldH - 220) {
-          en.fireTimer = 2.6;
-          this.spawnTelegraphLaser(en.id, en.x, en.y + 24, this.px, this.py, 14, '#ff5238');
-        }
-      }
-
-      en.x = Math.max(32, Math.min(PLAYFIELD_W - 32, en.x));
-      if (en.y > this.worldH + 90) {
+      const escaped = updateNonBossEnemy(en, dt, this.enemies, cb);
+      if (escaped) {
         this.enemies.splice(i, 1);
         this.waveClearedCount += 1;
-      }
-    }
-  }
-
-  private updateBossBehavior(boss: EnemyEntity, dt: number): void {
-    if (!boss.dualAce) {
-      if (boss.y < 168) {
-        boss.y += boss.vy * dt;
-      } else {
-        boss.x = PLAYFIELD_W / 2 + Math.sin(boss.age * 0.72) * 102;
-        boss.y = 168 + Math.sin(boss.age * 1.35) * 16;
-      }
-    } else {
-      boss.y = 165;
-      boss.x = PLAYFIELD_W / 2;
-    }
-
-    if (!boss.parts) return;
-
-    for (const part of boss.parts) {
-      if (part.flash > 0) part.flash = Math.max(0, part.flash - dt * 6);
-      const pos = this.getBossPartPos(boss, part);
-
-      if (part.destroyed) {
-        if (!boss.dualAce) {
-          part.smokeTimer -= dt;
-          if (part.smokeTimer <= 0) {
-            part.smokeTimer = 0.05;
-            this.particles.push({
-              x: pos.x + (Math.random() - 0.5) * 12,
-              y: pos.y + (Math.random() - 0.5) * 10,
-              vx: -18 + (Math.random() - 0.5) * 20,
-              vy: 56 + Math.random() * 42,
-              size: 8 + Math.random() * 6,
-              endSize: 28 + Math.random() * 12,
-              life: 0.85,
-              maxLife: 0.85,
-              color: 'rgba(24, 26, 32, 0.82)',
-              kind: 'smoke',
-            });
-            if (Math.random() < 0.32) {
-              this.particles.push({
-                x: pos.x + (Math.random() - 0.5) * 8,
-                y: pos.y,
-                vx: (Math.random() - 0.5) * 55,
-                vy: 35 + Math.random() * 40,
-                size: 1.8,
-                endSize: 0.5,
-                life: 0.25,
-                maxLife: 0.25,
-                color: '#ff9438',
-                kind: 'shrapnel',
-              });
-            }
-          }
-        }
         continue;
       }
 
-      part.fireTimer -= dt;
-      if (part.fireTimer <= 0 && boss.y >= 120) {
-        if (part.weaponType === 'spread') {
-          part.fireTimer = 1.65;
-          const base = Math.atan2(this.py - pos.y, this.px - pos.x);
-          for (let k = -2; k <= 2; k++) {
-            const ang = base + k * 0.19;
-            this.enemyBullets.push({
-              id: this.nextId++,
-              x: pos.x,
-              y: pos.y + 14,
-              vx: Math.cos(ang) * 235,
-              vy: Math.sin(ang) * 235,
-              radius: 4.5,
-              damage: 14,
-              kind: 'flak',
-              life: 6,
-              grazed: false,
-            });
-          }
-        } else if (part.weaponType === 'missile') {
-          part.fireTimer = 2.4;
-          for (const ox of [-14, 14]) {
-            this.spawnEnemyHomingMissile(pos.x + ox, pos.y + 16, 225, 17);
-          }
-        } else if (part.weaponType === 'laser') {
-          part.fireTimer = 3.1;
-          this.spawnTelegraphLaser(boss.id, pos.x, pos.y + 16, this.px, this.py, 22, '#ff4838');
-        } else if (part.weaponType === 'burst') {
-          part.fireTimer = 1.95;
-          const bullets = 10;
-          for (let k = 0; k < bullets; k++) {
-            const ang = (k / bullets) * Math.PI * 2 + boss.age;
-            this.enemyBullets.push({
-              id: this.nextId++,
-              x: pos.x,
-              y: pos.y,
-              vx: Math.cos(ang) * 210,
-              vy: Math.sin(ang) * 210,
-              radius: 4.4,
-              damage: 14,
-              kind: 'tracer',
-              life: 6,
-              grazed: false,
-            });
-          }
-        } else if (part.weaponType === 'ace') {
-          part.fireTimer = 2.1;
-          this.spawnTelegraphLaser(boss.id, pos.x, pos.y + 18, this.px, this.py, 15, '#ff5c38');
-          const base = Math.atan2(this.py - pos.y, this.px - pos.x);
-          for (const off of [-0.22, 0.22]) {
-            this.enemyBullets.push({
-              id: this.nextId++,
-              x: pos.x,
-              y: pos.y + 14,
-              vx: Math.cos(base + off) * 285,
-              vy: Math.sin(base + off) * 285,
-              radius: 4.2,
-              damage: 13,
-              kind: 'tracer',
-              life: 5,
-              grazed: false,
-            });
-          }
+      if (en.kind === 'cruise_missile' && this.rollTimer <= 0) {
+        if (Math.hypot(en.x - this.px, en.y - this.py) <= en.radius + jetHitbox) {
+          const dmg = Math.round(
+            28 *
+              this.getDifficultyConfig().enemyDamageMult *
+              (this.dailyMods.has('glass_skies') ? 1.45 : 1),
+          );
+          this.damagePlayer(dmg, en.x, en.y);
+          this.vfx.spawnExplosion(en.x, en.y, 'medium');
+          this.enemies.splice(i, 1);
+          this.waveClearedCount += 1;
         }
       }
     }
-  }
-
-  private fireAimedBullet(
-    x: number,
-    y: number,
-    speed: number,
-    damage: number,
-    kind: 'tracer' | 'flak',
-  ): void {
-    const ang = Math.atan2(this.py - y, this.px - x);
-    this.enemyBullets.push({
-      id: this.nextId++,
-      x,
-      y,
-      vx: Math.cos(ang) * speed,
-      vy: Math.sin(ang) * speed,
-      radius: 4.2,
-      damage,
-      kind,
-      life: 6,
-      grazed: false,
-    });
   }
 
   private spawnEnemyHomingMissile(x: number, y: number, speed: number, damage: number): void {
@@ -1970,8 +2105,7 @@ export class SkyfangGameEngine {
       trail: [{ x, y, age: 0 }],
       grazed: false,
     });
-    // Subtle launch ignition wisp
-    this.particles.push({
+    this.vfx.addParticle({
       x,
       y,
       vx: (Math.random() - 0.5) * 16,
@@ -1993,6 +2127,8 @@ export class SkyfangGameEngine {
     ty: number,
     width: number,
     color: string,
+    duration = 0.9,
+    damage = 18,
   ): void {
     const ang = Math.atan2(ty - y1, tx - x1);
     const len = Math.max(1000, this.worldH + 260);
@@ -2003,10 +2139,11 @@ export class SkyfangGameEngine {
       x2: x1 + Math.cos(ang) * len,
       y2: y1 + Math.sin(ang) * len,
       width,
-      timer: 0.9,
-      duration: 0.9,
+      timer: duration,
+      duration,
       color,
       ownerId,
+      damage,
     });
   }
 
@@ -2024,6 +2161,7 @@ export class SkyfangGameEngine {
           life: 0.34,
           maxLife: 0.34,
           color: w.color,
+          damage: w.damage,
           damageTick: 0,
         });
         audio.playExplosion('small');
@@ -2031,15 +2169,15 @@ export class SkyfangGameEngine {
       }
     }
 
+    const jetHitbox = JET_SPECS[this.jetId].hitboxRadius * (this.stealthAlpha < 0.7 ? 0.65 : 1);
     for (let i = this.lasers.length - 1; i >= 0; i--) {
       const l = this.lasers[i];
       l.life -= dt;
       l.damageTick -= dt;
       if (l.damageTick <= 0 && this.rollTimer <= 0) {
         const dist = this.pointToSegmentDist(this.px, this.py, l.x1, l.y1, l.x2, l.y2);
-        const jetHitbox = JET_SPECS[this.jetId].hitboxRadius;
         if (dist <= l.width * 0.45 + jetHitbox) {
-          this.damagePlayer(18, this.px, this.py);
+          this.damagePlayer(l.damage, this.px, this.py);
           l.damageTick = 0.25;
         } else if (dist <= l.width * 0.45 + jetHitbox + 26 + this.build.grazeRadiusBonus) {
           this.onGraze(this.px, this.py);
@@ -2077,7 +2215,7 @@ export class SkyfangGameEngine {
       f.smokeAccum += dt;
       while (f.smokeAccum >= 0.022) {
         f.smokeAccum -= 0.022;
-        this.particles.push({
+        this.vfx.addParticle({
           x: f.x + (Math.random() - 0.5) * 2,
           y: f.y + (Math.random() - 0.5) * 2,
           vx: (Math.random() - 0.5) * 14,
@@ -2093,45 +2231,61 @@ export class SkyfangGameEngine {
 
       if (f.blastPending && f.life < f.maxLife * 0.52) {
         f.blastPending = false;
-        const r = 68 + this.build.flareBlastLevel * 22;
-        this.spawnExplosion(f.x, f.y, 'small');
+        const level = Math.max(1, this.build.flareBlastLevel);
+        const r = 68 + level * 22;
+        this.vfx.spawnExplosion(f.x, f.y, 'small');
         for (let b = this.enemyBullets.length - 1; b >= 0; b--) {
           if (Math.hypot(this.enemyBullets[b].x - f.x, this.enemyBullets[b].y - f.y) <= r) {
             this.enemyBullets.splice(b, 1);
           }
         }
-        for (const en of this.enemies) {
-          if (Math.hypot(en.x - f.x, en.y - f.y) <= r + en.radius) {
-            this.damageEnemy(en, 34 * this.build.flareBlastLevel, undefined);
-          }
-        }
+        this.damageEnemiesInRadius(f.x, f.y, r, 34 * level);
       }
 
       if (f.life <= 0) this.flares.splice(i, 1);
     }
   }
 
-  private updateProjectiles(dt: number): void {
+  private updateProjectiles(dt: number, enemyDt: number): void {
+    // 1. Player bullets
     for (let i = this.playerBullets.length - 1; i >= 0; i--) {
       const b = this.playerBullets[i];
+      b.life -= dt;
+
+      if (b.isMicroDart) {
+        const tgt =
+          this.enemies.find((e) => e.id === b.homingTargetId) ??
+          this.findNearestEnemy(b.x, b.y, 380);
+        if (tgt) {
+          const desired = Math.atan2(tgt.y - b.y, tgt.x - b.x);
+          const cur = Math.atan2(b.vy, b.vx);
+          let diff = desired - cur;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          const sp = Math.hypot(b.vx, b.vy);
+          const next = cur + Math.max(-7 * dt, Math.min(7 * dt, diff));
+          b.vx = Math.cos(next) * sp;
+          b.vy = Math.sin(next) * sp;
+        }
+      }
+
       b.x += b.vx * dt;
       b.y += b.vy * dt;
-      if (b.y < -30 || b.x < -30 || b.x > PLAYFIELD_W + 30) {
+      if (b.life <= 0 || b.y < -30 || b.x < -30 || b.x > PLAYFIELD_W + 30) {
         this.playerBullets.splice(i, 1);
         continue;
       }
 
       let consumed = false;
-      for (const en of this.enemies) {
-        if (b.hitIds.has(en.id)) continue;
+      for (const en of [...this.enemies]) {
+        if (!this.enemies.includes(en) || b.hitIds.has(en.id)) continue;
 
         if (en.parts && en.parts.length > 0) {
           for (const part of en.parts) {
             if (part.destroyed) continue;
-            const pos = this.getBossPartPos(en, part);
+            const pos = getBossPartPosition(en, part);
             if (Math.hypot(b.x - pos.x, b.y - pos.y) <= part.radius + 6) {
-              this.damageEnemy(en, b.damage, part);
-              this.spawnArmorHitFx(b.x, b.y, b.vx, b.vy, b.crit);
+              this.handlePlayerBulletImpact(b, en, part, b.x, b.y);
               b.hitIds.add(en.id);
               if (b.pierceLeft > 0) b.pierceLeft -= 1;
               else consumed = true;
@@ -2139,25 +2293,30 @@ export class SkyfangGameEngine {
             }
           }
         } else if (Math.hypot(b.x - en.x, b.y - en.y) <= en.radius + 6) {
-          this.damageEnemy(en, b.damage, undefined);
-          this.spawnArmorHitFx(b.x, b.y, b.vx, b.vy, b.crit);
+          this.handlePlayerBulletImpact(b, en, undefined, b.x, b.y);
           b.hitIds.add(en.id);
           if (b.pierceLeft > 0) b.pierceLeft -= 1;
           else consumed = true;
         }
-
         if (consumed) break;
       }
 
       if (consumed) this.playerBullets.splice(i, 1);
     }
 
-    const jetHitbox = JET_SPECS[this.jetId].hitboxRadius;
+    // 2. Enemy bullets (EW slow + Graze + Phase Dodge)
+    const jetHitbox = JET_SPECS[this.jetId].hitboxRadius * (this.stealthAlpha < 0.7 ? 0.65 : 1);
     const grazeOuter = jetHitbox + 26 + this.build.grazeRadiusBonus;
+    const ewRadius = this.getEffectiveEwAuraRadius();
+    const isEwDomain =
+      this.overdriveTimer > 0 && JET_SPECS[this.jetId].overdriveId === 'ew_domain';
 
     for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
       const eb = this.enemyBullets[i];
-      eb.life -= dt;
+      const distToPlayer = Math.hypot(eb.x - this.px, eb.y - this.py);
+      const ewSlow = ewRadius > 0 && distToPlayer <= ewRadius ? (isEwDomain ? 0.45 : 0.78) : 1;
+      const bDt = enemyDt * ewSlow;
+      eb.life -= bDt;
 
       if (eb.kind === 'missile' && eb.speed) {
         let tx = this.px;
@@ -2169,7 +2328,7 @@ export class SkyfangGameEngine {
             tx = flare.x;
             ty = flare.y;
             if (Math.hypot(eb.x - flare.x, eb.y - flare.y) < 18) {
-              this.spawnExplosion(eb.x, eb.y, 'small');
+              this.vfx.spawnExplosion(eb.x, eb.y, 'small');
               this.enemyBullets.splice(i, 1);
               continue;
             }
@@ -2181,17 +2340,16 @@ export class SkyfangGameEngine {
         let diff = desired - cur;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        const turn = (eb.luredByFlareId ? 7.5 : 2.3) * dt;
+        const turn = (eb.luredByFlareId ? 7.5 : 2.3) * bDt;
         const nextA = cur + Math.max(-turn, Math.min(turn, diff));
         eb.vx = Math.cos(nextA) * eb.speed;
         eb.vy = Math.sin(nextA) * eb.speed;
 
-        // Continuous tapered smoke ribbon behind enemy homing missiles
         if (!eb.trail) eb.trail = [];
         const enemyTrailMaxAge = 0.48;
         for (const pt of eb.trail) {
-          pt.age += dt;
-          pt.y += 26 * dt;
+          pt.age += bDt;
+          pt.y += 26 * bDt;
         }
         eb.trail.push({
           x: eb.x - Math.cos(nextA) * 8.5,
@@ -2203,8 +2361,8 @@ export class SkyfangGameEngine {
         }
       }
 
-      eb.x += eb.vx * dt;
-      eb.y += eb.vy * dt;
+      eb.x += eb.vx * bDt;
+      eb.y += eb.vy * bDt;
 
       if (
         eb.life <= 0 ||
@@ -2220,6 +2378,13 @@ export class SkyfangGameEngine {
       if (this.rollTimer <= 0) {
         const d = Math.hypot(eb.x - this.px, eb.y - this.py);
         if (d <= jetHitbox + eb.radius) {
+          if (this.build.stealthDodgeChance > 0 && Math.random() < this.build.stealthDodgeChance) {
+            this.stealthAlpha = 0.48;
+            audio.playGraze();
+            this.feel.spawnCallout(this.px, this.py - 28, 'PHASE', '#82f0ff', 1, 0.55);
+            this.enemyBullets.splice(i, 1);
+            continue;
+          }
           this.damagePlayer(eb.damage, eb.x, eb.y);
           this.enemyBullets.splice(i, 1);
           continue;
@@ -2232,80 +2397,204 @@ export class SkyfangGameEngine {
     }
   }
 
+  private handlePlayerBulletImpact(
+    b: PlayerBullet,
+    en: EnemyEntity,
+    part: BossPartState | undefined,
+    hx: number,
+    hy: number,
+  ): void {
+    this.damageEnemy(en, b.damage, part, b.crit);
+    this.vfx.spawnArmorHitFx(hx, hy, b.vx, b.vy, b.crit);
+
+    if (this.build.incendiaryLevel > 0) {
+      en.burnTimer = Math.max(en.burnTimer, 2.2);
+      en.burnDps = Math.max(en.burnDps, 10 * this.build.incendiaryLevel);
+    }
+
+    if (b.splashRadius && b.splashRadius > 0) {
+      this.damageEnemiesInRadius(hx, hy, b.splashRadius, b.damage * 0.3);
+      this.vfx.spawnRicochetSparks(hx, hy, 0, -1, 4);
+    }
+
+    if (
+      this.hasSynergy('syn_du_detonation') &&
+      b.crit &&
+      (b.pierceLeft > 0 || this.build.piercingLevel > 0)
+    ) {
+      this.vfx.spawnShockwave(hx, hy, 54, '#ffaa44', 0.22, 2.0);
+      this.vfx.spawnRicochetSparks(hx, hy, 0, -1, 8);
+      this.damageEnemiesInRadius(hx, hy, 54, b.damage * 0.55);
+    }
+  }
+
+  private updateRwrWarnings(): void {
+    const threats: Array<{ angle: number; urgency: number }> = [];
+    for (const eb of this.enemyBullets) {
+      if (eb.kind !== 'missile') continue;
+      const dist = Math.hypot(eb.x - this.px, eb.y - this.py);
+      if (dist <= 240) {
+        threats.push({
+          angle: Math.atan2(eb.y - this.py, eb.x - this.px),
+          urgency: Math.max(0, 1 - dist / 240),
+        });
+      }
+    }
+    this.rwrThreats = threats;
+    if (threats.length > 0) audio.playRwrPing();
+  }
+
+  private spawnPickup(kind: PickupKind, x: number, y: number): void {
+    this.pickups.push({
+      id: this.nextId++,
+      kind,
+      x: Math.max(26, Math.min(PLAYFIELD_W - 26, x)),
+      y,
+      vx: (Math.random() - 0.5) * 44,
+      vy: 44 + Math.random() * 24,
+      age: 0,
+      life: 11.5,
+    });
+  }
+
+  private updatePickups(dt: number): void {
+    const magnetR = this.build.supplyMagnetRadius;
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const pk = this.pickups[i];
+      pk.age += dt;
+      pk.life -= dt;
+
+      const dx = this.px - pk.x;
+      const dy = this.py - pk.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist <= magnetR && dist > 1) {
+        const pull = 360 + (1 - dist / magnetR) * 280;
+        pk.vx += ((dx / dist) * pull - pk.vx) * Math.min(1, dt * 9);
+        pk.vy += ((dy / dist) * pull - pk.vy) * Math.min(1, dt * 9);
+      } else {
+        pk.vx *= 0.94;
+        pk.vy = Math.min(74, pk.vy + 24 * dt);
+      }
+
+      pk.x += pk.vx * dt;
+      pk.y += pk.vy * dt;
+
+      if (dist <= 28) {
+        this.collectPickup(pk);
+        this.pickups.splice(i, 1);
+      } else if (pk.life <= 0 || pk.y > this.worldH + 40) {
+        this.pickups.splice(i, 1);
+      }
+    }
+  }
+
+  private collectPickup(pk: PickupEntity): void {
+    audio.playPickup(pk.kind);
+    switch (pk.kind) {
+      case 'repair':
+        this.hull = Math.min(this.build.maxHull, this.hull + 22);
+        if (this.hull / this.build.maxHull > 0.45) this.lowHullWarned = false;
+        this.feel.spawnCallout(pk.x, pk.y - 12, '+22 HULL', '#5ee09b', 1.05, 0.75);
+        break;
+      case 'shield_cell': {
+        const gain = Math.round(this.build.maxShield * 0.4);
+        this.shield = Math.min(this.build.maxShield, this.shield + gain);
+        this.feel.spawnCallout(pk.x, pk.y - 12, `+${gain} SHLD`, '#6be5ff', 1.05, 0.75);
+        break;
+      }
+      case 'overdrive_core':
+        this.addOverdriveCharge(28);
+        this.feel.spawnCallout(pk.x, pk.y - 12, '+28% OD', '#ffb84d', 1.05, 0.75);
+        break;
+      case 'merit_box': {
+        const gain = Math.round(18 * this.build.meritMult * this.getDifficultyConfig().meritMult);
+        this.meritRun += gain;
+        this.feel.spawnCallout(pk.x, pk.y - 12, `+${gain} MERIT`, '#f5d26a', 1.05, 0.75);
+        break;
+      }
+      case 'rapid_ammo':
+        this.rapidAmmoTimer = Math.max(this.rapidAmmoTimer, 5.0);
+        this.feel.spawnCallout(pk.x, pk.y - 12, 'RAPID +45%', '#ff7854', 1.05, 0.85);
+        break;
+    }
+    this.emitHud(true);
+  }
+
+  private addOverdriveCharge(baseAmount: number): void {
+    if (this.overdriveTimer > 0) return;
+    this.overdriveCharge = Math.min(
+      100,
+      this.overdriveCharge + baseAmount * this.build.overdriveChargeMult,
+    );
+    if (this.overdriveCharge >= 100 && this.mode === 'playing') {
+      this.activateOverdrive();
+    }
+  }
+
   private onGraze(gx: number, gy: number): void {
     this.grazeCount += 1;
     this.bumpCombo(1);
     this.addScore(65);
     audio.playGraze();
 
-    const gain = 6.5 + this.build.grazeChargeBonus * 6.5;
-    if (this.overdriveTimer <= 0) {
-      this.overdriveCharge = Math.min(100, this.overdriveCharge + gain);
-      if (this.overdriveCharge >= 100) this.activateOverdrive();
-    }
+    const dailyMul = this.dailyMods.has('graze_overcharge') ? 2.0 : 1.0;
+    this.addOverdriveCharge((6.5 + this.build.grazeChargeBonus * 6.5) * dailyMul);
+
     this.lockScanAccum += 0.55 + this.build.grazeChargeBonus * 0.5;
     if (this.build.grazeShieldRestore > 0) {
       this.shield = Math.min(this.build.maxShield, this.shield + this.build.grazeShieldRestore);
     }
 
-    // Subtle hairline supersonic static spark at graze point (NO floating arcade text!)
-    for (let i = 0; i < 4; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = 85 + Math.random() * 110;
-      this.particles.push({
-        x: gx,
-        y: gy,
-        vx: Math.cos(a) * sp,
-        vy: Math.sin(a) * sp,
-        size: 1.4,
-        endSize: 0.4,
-        life: 0.14,
-        maxLife: 0.14,
-        color: '#d8f4ff',
-        kind: 'graze_arc',
-      });
+    if (this.hasSynergy('syn_kinetic_arc')) {
+      this.shield = Math.min(this.build.maxShield, this.shield + 2);
+      const nearest = this.findNearestEnemy(this.px, this.py, 280);
+      if (nearest) {
+        this.vfx.addElectricArc(this.px, this.py - 8, nearest.x, nearest.y);
+        const part = nearest.parts?.find((p) => !p.destroyed);
+        this.damageEnemy(nearest, this.build.cannonDamage * 1.4, part, true);
+      }
+    }
+
+    this.vfx.spawnGrazeSparks(gx, gy);
+    if (this.grazeCount === 50 || this.grazeCount === 150) {
+      this.checkMidRunMedals();
     }
   }
 
-  private activateOverdrive(): void {
-    this.overdriveTimer = 6.5;
-    this.overdriveCharge = 100;
-    this.salvoCooldown = 0;
-    audio.playUpgradeConfirm();
-    this.pushAwacs('AWACS 天眼', 'ace', '擦弹电容满载！【战术超载】激活，火控与多锁雷达全面增压！');
-  }
-
-  /**
-   * Realistic hit response: local hull ricochet sparks + shield refraction shimmer + brief airframe shudder
-   * (ZERO 8-bit NES whole-plane invisibility blinking!)
-   */
   private damagePlayer(amount: number, hitX: number, hitY: number): void {
     if (this.hitInvuln > 0 || this.rollTimer > 0) return;
+
+    const finalAmt = Math.max(1, Math.round(amount * (1 - this.build.damageReduction)));
     this.timeSinceHit = 0;
     this.hitInvuln = 0.42;
     this.hitJitter = 1;
 
+    if (this.enemies.some((e) => e.kind === 'boss')) {
+      this.bossDamagedPlayer = true;
+    }
+
     if (this.shield > 0) {
-      const absorbed = Math.min(this.shield, amount);
+      const absorbed = Math.min(this.shield, finalAmt);
       this.shield -= absorbed;
-      const overflow = amount - absorbed;
+      const overflow = finalAmt - absorbed;
       this.shieldFlash = 1;
-      this.spawnRicochetSparks(hitX, hitY, 0, -1, 6);
+      this.vfx.spawnRicochetSparks(hitX, hitY, 0, -1, 6);
       audio.playHit(overflow <= 0);
-      this.triggerShake(4, 0.16);
+      this.feel.addTrauma(0.24);
 
       if (this.shield <= 0 && this.build.empLevel > 0) {
-        this.triggerEmpShockwave(230);
+        this.triggerEmpShockwave(230, false);
       }
       if (overflow > 0) {
         this.hull = Math.max(0, this.hull - overflow);
         this.hullFlash = 1;
       }
     } else {
-      this.hull = Math.max(0, this.hull - amount);
+      this.hull = Math.max(0, this.hull - finalAmt);
       this.hullFlash = 1;
-      this.spawnRicochetSparks(hitX, hitY, 0, -1, 10);
-      this.particles.push({
+      this.vfx.spawnRicochetSparks(hitX, hitY, 0, -1, 10);
+      this.vfx.addParticle({
         x: hitX,
         y: hitY,
         vx: (Math.random() - 0.5) * 20,
@@ -2318,18 +2607,68 @@ export class SkyfangGameEngine {
         kind: 'smoke',
       });
       audio.playHit(false);
-      this.triggerShake(8, 0.25);
+      this.feel.feedback('medium');
       this.combo = Math.floor(this.combo * 0.5);
     }
 
+    if (this.hull > 0 && this.hull / this.build.maxHull < 0.3 && !this.lowHullWarned) {
+      this.lowHullWarned = true;
+      this.pushRadio(pickRadioLine('low_hull'));
+    }
+
     if (this.hull <= 0) {
-      this.spawnExplosion(this.px, this.py, 'boss');
+      this.vfx.spawnExplosion(this.px, this.py, 'boss');
       this.finishRun(false);
     }
     this.emitHud(true);
   }
 
-  private damageEnemy(en: EnemyEntity, damage: number, part: BossPartState | undefined): void {
+  private damageEnemy(
+    en: EnemyEntity,
+    rawDamage: number,
+    part: BossPartState | undefined,
+    isCrit = false,
+    isMissile = false,
+    silent = false,
+  ): void {
+    let damage = rawDamage;
+    let critVisual = isCrit;
+
+    if (en.shieldedByAegis && en.kind !== 'aegis_drone') {
+      damage *= 0.55;
+    }
+
+    if (
+      this.executeMark &&
+      this.executeMark.enemyId === en.id &&
+      (!this.executeMark.partId || this.executeMark.partId === part?.id)
+    ) {
+      if (this.executeMark.guaranteedCrit) {
+        damage = isCrit
+          ? (rawDamage / Math.max(1.2, this.build.critMultiplier)) * 2.5
+          : rawDamage * 2.5;
+        if (en.shieldedByAegis && en.kind !== 'aegis_drone') damage *= 0.55;
+        critVisual = true;
+      } else {
+        damage *= 1.25;
+      }
+    }
+
+    const pos = part ? getBossPartPosition(en, part) : { x: en.x, y: en.y };
+    const rounded = Math.max(1, Math.round(damage));
+
+    if (!silent && (critVisual || isMissile || rounded >= 18)) {
+      this.feel.spawnCallout(
+        pos.x,
+        pos.y - 12,
+        critVisual ? `${rounded}!` : `${rounded}`,
+        critVisual ? '#ffb84d' : isMissile ? '#ffe2c2' : '#dce6f0',
+        critVisual ? 1.15 : 0.92,
+        0.52,
+        true,
+      );
+    }
+
     if (en.parts && part) {
       if (part.destroyed) return;
       part.hp -= damage;
@@ -2339,29 +2678,41 @@ export class SkyfangGameEngine {
       if (part.hp <= 0) {
         part.hp = 0;
         part.destroyed = true;
-        const pos = this.getBossPartPos(en, part);
-        this.spawnExplosion(pos.x, pos.y, 'boss');
-        this.hitstopTimer = 0.045;
-        this.triggerShake(11, 0.36);
+        this.vfx.spawnExplosion(pos.x, pos.y, 'boss');
+        this.feel.feedback('large');
         this.bumpCombo(5);
         this.addScore(1200);
-        this.pushAwacs('AWACS 天眼', 'ace', `漂亮！敌舰【${part.name}】已炸毁，该侧火力永久失效！`);
+        this.pushAwacs(
+          'AWACS 天眼',
+          'CH-01 战术总频',
+          'ace',
+          `漂亮！敌舰【${part.name}】已炸毁，该侧火力永久失效！`,
+        );
+
+        if (this.hasSynergy('syn_field_logistics')) {
+          this.hull = Math.min(this.build.maxHull, this.hull + 12);
+          this.spawnPickup('overdrive_core', pos.x, pos.y);
+          this.feel.spawnCallout(pos.x, pos.y - 24, '+12 HULL', '#5ee09b', 1, 0.75);
+        }
+
+        en.hp = en.parts.reduce((acc, p) => acc + Math.max(0, p.hp), 0);
+        checkBossPhaseTransition(en, this.createEnemyBehaviorCallbacks());
 
         const remainingCores = en.parts.filter((p) => p.isCore && !p.destroyed);
         const remainingAny = en.parts.filter((p) => !p.destroyed);
         if (remainingCores.length === 0 || remainingAny.length === 0) {
           this.killEnemy(en);
         }
+        return;
       }
+
       en.hp = en.parts.reduce((acc, p) => acc + Math.max(0, p.hp), 0);
       return;
     }
 
     en.hp -= damage;
     en.flash = 1;
-    if (en.hp <= 0) {
-      this.killEnemy(en);
-    }
+    if (en.hp <= 0) this.killEnemy(en);
   }
 
   private killEnemy(en: EnemyEntity): void {
@@ -2371,33 +2722,94 @@ export class SkyfangGameEngine {
 
     this.kills += 1;
     this.waveClearedCount += 1;
-    this.meritRun += en.meritValue;
-    this.bumpCombo(en.kind === 'boss' ? 12 : 1);
+    this.codexKillsDelta[en.codexKey] = (this.codexKillsDelta[en.codexKey] ?? 0) + 1;
+
+    const modeMeritMul = this.endlessMode ? 1.35 : 1.0;
+    this.meritRun +=
+      en.meritValue * this.build.meritMult * this.getDifficultyConfig().meritMult * modeMeritMul;
+
+    this.bumpCombo(en.kind === 'boss' ? 12 : en.kind === 'elite_leader' ? 6 : 1);
     this.addScore(en.scoreValue);
 
-    if (this.overdriveTimer <= 0) {
-      this.overdriveCharge = Math.min(100, this.overdriveCharge + (en.kind === 'boss' ? 40 : 4.5));
-      if (this.overdriveCharge >= 100) this.activateOverdrive();
+    const odGain =
+      en.kind === 'boss'
+        ? 40
+        : en.kind === 'cruise_missile'
+          ? 8
+          : en.kind === 'elite_leader'
+            ? 18
+            : en.kind === 'drone_swarm'
+              ? 2.4
+              : 4.5;
+    this.addOverdriveCharge(odGain);
+
+    if (en.kind === 'cruise_missile') {
+      this.feel.spawnCallout(en.x, en.y - 16, 'INTERCEPT +OD', '#6be5ff', 1.05, 0.75);
+    } else if (en.kind === 'aegis_drone') {
+      this.vfx.spawnShockwave(en.x, en.y, 175, '#5ee0c4', 0.36, 2.4);
+      this.feel.spawnCallout(en.x, en.y - 18, 'AEGIS SHATTER', '#6be5ff', 1.05, 0.75);
+      for (let b = this.enemyBullets.length - 1; b >= 0; b--) {
+        if (Math.hypot(this.enemyBullets[b].x - en.x, this.enemyBullets[b].y - en.y) <= 95) {
+          this.enemyBullets.splice(b, 1);
+        }
+      }
+      for (const ally of [...this.enemies]) {
+        if (!this.enemies.includes(ally)) continue;
+        if (Math.hypot(ally.x - en.x, ally.y - en.y) <= 175) {
+          ally.stunTimer = Math.max(ally.stunTimer, 1.4);
+          this.damageEnemy(ally, 65, ally.parts?.find((p) => !p.destroyed));
+        }
+      }
+    } else if (en.kind === 'supply_transport') {
+      this.spawnPickup('repair', en.x - 24, en.y);
+      this.spawnPickup('overdrive_core', en.x, en.y - 12);
+      this.spawnPickup('merit_box', en.x + 24, en.y + 8);
+      this.feel.spawnCallout(en.x, en.y - 24, 'SUPPLY CAPTURED', '#f5d26a', 1.15, 0.9);
+    } else if (en.kind === 'elite_leader') {
+      this.spawnPickup('overdrive_core', en.x - 16, en.y);
+      this.spawnPickup(
+        this.hull < this.build.maxHull * 0.75 ? 'repair' : 'rapid_ammo',
+        en.x + 16,
+        en.y,
+      );
+      if (this.hasSynergy('syn_field_logistics')) {
+        this.hull = Math.min(this.build.maxHull, this.hull + 12);
+        this.spawnPickup('overdrive_core', en.x, en.y - 18);
+      }
+    } else if (en.kind !== 'boss') {
+      const dropped = rollDroppedPickupKind(
+        en.kind,
+        this.build.supplyDropMult,
+        this.hull / Math.max(1, this.build.maxHull),
+      );
+      if (dropped) this.spawnPickup(dropped, en.x, en.y);
     }
 
     if (en.kind === 'boss') {
-      this.spawnExplosion(en.x, en.y, 'boss');
-      this.hitstopTimer = 0.06;
-      this.triggerShake(15, 0.55);
+      this.bossKillsInRun += 1;
+      const theater = this.getActiveTheater();
+      this.theatersCleared.add(theater.id);
+      this.vfx.spawnExplosion(en.x, en.y, 'boss');
+      this.feel.feedback('large');
       this.enemyBullets = [];
       this.warnings = [];
       this.lasers = [];
-      this.pushAwacs('AWACS 天眼', 'ace', `确认击坠敌军核心目标！战区制空权已夺取，准备接收战术空投！`);
-    } else {
-      this.spawnExplosion(en.x, en.y, en.kind === 'interceptor' ? 'small' : 'medium');
-      if (en.kind === 'ace_fox') {
-        this.hitstopTimer = 0.025;
-        this.triggerShake(5, 0.16);
-      }
-    }
 
-    if (this.combo > 0 && this.combo % 25 === 0) {
-      this.pushAwacs('AWACS 天眼', 'ace', `王牌连击达成 ${this.combo} HIT！空域压制力惊人！`);
+      if (!this.bossDamagedPlayer) {
+        this.flawlessBossKilled = true;
+        this.addScore(1500);
+        this.feel.spawnCallout(this.px, this.py - 46, 'FLAWLESS KILL', '#ffe078', 1.25, 1.1);
+        this.pushRadio(pickRadioLine('flawless_boss'));
+      }
+
+      this.pushAwacs(theater.boss.name, 'CH-07 敌方明码', 'enemy', theater.boss.defeatLine);
+      this.checkMidRunMedals();
+      this.syncMusicState();
+    } else {
+      const expScale = en.kind === 'interceptor' || en.kind === 'drone_swarm' ? 'small' : 'medium';
+      this.vfx.spawnExplosion(en.x, en.y, expScale);
+      this.feel.feedback(en.kind === 'ace_fox' || en.kind === 'elite_leader' ? 'medium' : 'small');
+      if (en.kind === 'elite_leader') this.syncMusicState();
     }
   }
 
@@ -2405,271 +2817,138 @@ export class SkyfangGameEngine {
     this.combo += amount;
     this.comboTimer = 4.2;
     if (this.combo > this.maxCombo) this.maxCombo = this.combo;
+
+    for (const milestone of [50, 100, 200]) {
+      if (this.combo >= milestone && !this.comboMilestonesHit.has(milestone)) {
+        this.comboMilestonesHit.add(milestone);
+        this.pushRadio(pickRadioLine('combo_milestone', String(milestone)));
+        this.checkMidRunMedals();
+      }
+    }
   }
 
   private addScore(base: number): void {
-    const mult = 1 + Math.min(4, this.combo * 0.035);
-    this.score += Math.round(base * mult);
+    const comboRate = this.dailyMods.has('ace_duel') ? 0.052 : 0.035;
+    this.score += Math.round(base * (1 + Math.min(5, this.combo * comboRate)));
   }
 
-  private triggerShake(mag: number, duration: number): void {
-    if (mag >= this.shakeMag || this.shakeTimer <= 0) {
-      this.shakeMag = mag;
-      this.shakeTimer = duration;
-    }
+  private buildMedalContext(clearedCampaign: boolean): RunMedalContext {
+    return {
+      clearedCampaign,
+      gameMode: this.gameMode,
+      difficulty: this.difficulty,
+      jetId: this.jetId,
+      score: this.score,
+      wave: this.globalWave,
+      kills: this.kills,
+      maxCombo: this.maxCombo,
+      grazeCount: this.grazeCount,
+      durationSec: Math.round(this.durationSec),
+      bossKillsInRun: this.bossKillsInRun,
+      flawlessBossKilled: this.flawlessBossKilled,
+      synergiesCount: this.build.activeSynergies.length,
+      overclocksCount: this.build.overclockCount,
+      theatersCleared: Array.from(this.theatersCleared),
+      save: this.saveRef,
+    };
   }
 
-  /**
-   * Directional hot metallic ricochet sparks + fine grey-black impact puff when rounds strike armor.
-   */
-  private spawnArmorHitFx(x: number, y: number, bvx: number, bvy: number, crit: boolean): void {
-    const inAng = Math.atan2(-bvy, -bvx); // reflect back toward incoming direction
-    const sparkCount = crit ? 6 : 4;
-    for (let i = 0; i < sparkCount; i++) {
-      const a = inAng + (Math.random() - 0.5) * 1.45;
-      const sp = 110 + Math.random() * 190;
-      this.particles.push({
-        x,
-        y,
-        vx: Math.cos(a) * sp,
-        vy: Math.sin(a) * sp,
-        size: crit ? 1.7 : 1.3,
-        endSize: 0.4,
-        life: 0.14 + Math.random() * 0.12,
-        maxLife: 0.26,
-        color: i % 2 === 0 ? '#fff6d4' : '#ffaa44',
-        kind: 'shrapnel',
-      });
-    }
-    if (Math.random() < 0.55) {
-      this.particles.push({
-        x,
-        y,
-        vx: (Math.random() - 0.5) * 22,
-        vy: 28 + Math.random() * 20,
-        size: 3.2,
-        endSize: 10,
-        life: 0.28,
-        maxLife: 0.28,
-        color: 'rgba(42, 46, 54, 0.55)',
-        kind: 'smoke',
-      });
+  private checkMidRunMedals(): void {
+    const newly = evaluateRunMedals(this.buildMedalContext(false)).filter(
+      (m) => m.id !== 'first_sortie' && !this.runAwardedMedalIds.has(m.id),
+    );
+    for (const medal of newly) {
+      this.runAwardedMedalIds.add(medal.id);
+      this.runUnlockedMedals.push(medal);
+      audio.playMedalUnlock();
+      this.feel.pushBanner(
+        `MEDAL UNLOCKED · ${medal.code}`,
+        medal.name,
+        `${medal.description} (+${medal.meritReward} 功勋)`,
+        'medal',
+        3.4,
+      );
+      this.callbacks.onMedalUnlocked?.(medal);
     }
   }
 
-  private spawnRicochetSparks(x: number, y: number, nx: number, ny: number, count: number): void {
-    const base = Math.atan2(ny, nx);
-    for (let i = 0; i < count; i++) {
-      const a = base + (Math.random() - 0.5) * 2.4;
-      const sp = 95 + Math.random() * 185;
-      this.particles.push({
-        x,
-        y,
-        vx: Math.cos(a) * sp,
-        vy: Math.sin(a) * sp,
-        size: 1.5,
-        endSize: 0.4,
-        life: 0.18 + Math.random() * 0.14,
-        maxLife: 0.32,
-        color: i % 2 === 0 ? '#fff4d2' : '#ff9838',
-        kind: 'shrapnel',
-      });
-    }
-  }
-
-  /**
-   * Asymmetric Multi-Cluster Volumetric Air-Combat Explosion (ZERO bullseye rings or circular targets!):
-   * - 5~9 offset asymmetric rolling fireballs (white-hot off-center core -> fiery orange -> charred crimson)
-   * - 9~16 charcoal/dark-grey thick smoke billows swept backward by high-altitude slipstream wind
-   * - 4~6 tumbling burning metallic aircraft wreckage fragments trailing thin black smoke
-   * - Fast directional incandescent metal sparks
-   */
-  private spawnExplosion(x: number, y: number, scale: 'small' | 'medium' | 'boss'): void {
-    audio.playExplosion(scale);
-    const mult = scale === 'boss' ? 2.0 : scale === 'medium' ? 1.25 : 0.85;
-
-    // 1. Brief asymmetric ignition flash
-    this.particles.push({
-      x: x + (Math.random() - 0.5) * 6,
-      y: y + (Math.random() - 0.5) * 6,
-      vx: 0,
-      vy: 20,
-      size: 12 * mult,
-      endSize: 32 * mult,
-      life: 0.09,
-      maxLife: 0.09,
-      color: '#fff6de',
-      kind: 'flash',
-    });
-
-    // 2. 9~16 wind-swept charcoal & dark-grey smoke billows
-    const smokeCount = scale === 'boss' ? 16 : scale === 'medium' ? 12 : 8;
-    for (let i = 0; i < smokeCount; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const dist = (4 + Math.random() * 18) * mult;
-      const sp = (16 + Math.random() * 62) * mult;
-      const shade = 22 + Math.floor(Math.random() * 30);
-      this.particles.push({
-        x: x + Math.cos(a) * dist,
-        y: y + Math.sin(a) * dist,
-        vx: Math.cos(a) * sp - 12,
-        vy: Math.sin(a) * sp + 62 + Math.random() * 48, // high-altitude slipstream sweep!
-        size: (8 + Math.random() * 8) * mult,
-        endSize: (26 + Math.random() * 16) * mult,
-        life: 0.65 + Math.random() * 0.48,
-        maxLife: 1.13,
-        color: `rgba(${shade}, ${shade + 2}, ${shade + 5}, 0.78)`,
-        kind: 'smoke',
-      });
-    }
-
-    // 3. 5~9 offset asymmetric rolling fireballs (never a symmetric centered disk!)
-    const fireCount = scale === 'boss' ? 10 : scale === 'medium' ? 7 : 5;
-    for (let i = 0; i < fireCount; i++) {
-      const a = (i / fireCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.8;
-      const dist = (5 + Math.random() * 15) * mult;
-      const sp = (18 + Math.random() * 54) * mult;
-      this.particles.push({
-        x: x + Math.cos(a) * dist,
-        y: y + Math.sin(a) * dist,
-        vx: Math.cos(a) * sp * 0.9,
-        vy: Math.sin(a) * sp * 0.9 + 28,
-        size: (6 + Math.random() * 7.5) * mult,
-        endSize: (14 + Math.random() * 10) * mult,
-        life: 0.24 + Math.random() * 0.22,
-        maxLife: 0.46,
-        color: i % 2 === 0 ? '#ff8b2b' : '#d63b14',
-        kind: 'fireball',
-        hotBiasX: (Math.random() - 0.5) * 0.45,
-        hotBiasY: (Math.random() - 0.5) * 0.45,
-      });
-    }
-
-    // 4. 4~6 tumbling burning aircraft wreckage shards trailing thin black smoke!
-    const debrisCount = scale === 'boss' ? 7 : scale === 'medium' ? 5 : 4;
-    for (let i = 0; i < debrisCount; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = (75 + Math.random() * 165) * Math.sqrt(mult);
-      this.debris.push({
-        x: x + (Math.random() - 0.5) * 12,
-        y: y + (Math.random() - 0.5) * 12,
-        vx: Math.cos(a) * sp,
-        vy: Math.sin(a) * sp + 48,
-        angle: Math.random() * Math.PI * 2,
-        vAngle: (Math.random() - 0.5) * 14,
-        size: (3.8 + Math.random() * 4.2) * Math.min(1.4, mult),
-        life: 0.65 + Math.random() * 0.45,
-        maxLife: 1.1,
-        smokeAccum: 0,
-        burning: i < Math.ceil(debrisCount * 0.65),
-      });
-    }
-
-    // 5. Incandescent shrapnel sparks
-    const sparkCount = scale === 'boss' ? 24 : scale === 'medium' ? 14 : 9;
-    for (let i = 0; i < sparkCount; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = (115 + Math.random() * 235) * Math.sqrt(mult);
-      this.particles.push({
-        x,
-        y,
-        vx: Math.cos(a) * sp,
-        vy: Math.sin(a) * sp,
-        size: 1.5 + Math.random() * 1.1,
-        endSize: 0.4,
-        life: 0.24 + Math.random() * 0.24,
-        maxLife: 0.48,
-        color: i % 3 === 0 ? '#fff4cc' : '#ff9438',
-        kind: 'shrapnel',
-      });
-    }
-  }
-
-  private updateDebris(dt: number): void {
-    for (let i = this.debris.length - 1; i >= 0; i--) {
-      const d = this.debris[i];
-      d.life -= dt;
-      d.x += d.vx * dt;
-      d.y += d.vy * dt;
-      d.vx *= 0.97;
-      d.vy += 40 * dt;
-      d.angle += d.vAngle * dt;
-
-      d.smokeAccum += dt;
-      while (d.smokeAccum >= 0.032) {
-        d.smokeAccum -= 0.032;
-        this.particles.push({
-          x: d.x,
-          y: d.y,
-          vx: (Math.random() - 0.5) * 10,
-          vy: 18,
-          size: 2.5,
-          endSize: 8,
-          life: 0.36,
-          maxLife: 0.36,
-          color: 'rgba(30, 34, 40, 0.65)',
-          kind: 'smoke',
-        });
+  private syncMusicState(): void {
+    let target: 'hangar' | 'combat' | 'boss' | 'overdrive' = 'hangar';
+    if (this.mode === 'playing' || this.mode === 'airdrop') {
+      if (this.overdriveTimer > 0) target = 'overdrive';
+      else if (this.enemies.some((e) => e.kind === 'boss' || e.kind === 'elite_leader')) {
+        target = 'boss';
+      } else {
+        target = 'combat';
       }
-
-      if (d.life <= 0) this.debris.splice(i, 1);
+    }
+    if (target !== this.lastMusicState) {
+      this.lastMusicState = target;
+      audio.setMusicState(target);
     }
   }
 
-  private updateParticles(dt: number): void {
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
-      p.life -= dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      if (p.kind === 'shrapnel') {
-        p.vx *= 0.93;
-        p.vy *= 0.93;
-      } else if (p.kind === 'fireball' || p.kind === 'smoke') {
-        p.vx *= 0.95;
-        p.vy *= 0.97;
-      }
-      if (p.life <= 0) this.particles.splice(i, 1);
-    }
+  private pushRadio(line: RadioLine): void {
+    this.pushAwacs(line.sender, line.channel, line.level, line.text);
   }
 
-  private pushAwacs(sender: string, level: AwacsMessage['level'], text: string): void {
+  private pushAwacs(
+    sender: string,
+    channel: string,
+    level: AwacsMessage['level'],
+    text: string,
+  ): void {
     const mins = Math.floor(this.durationSec / 60);
     const secs = Math.floor(this.durationSec % 60);
     const timeText = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-    this.awacsFeed.unshift({
-      id: this.awacsSeq++,
-      timeText,
-      sender,
-      level,
-      text,
-    });
-    if (this.awacsFeed.length > 14) this.awacsFeed.pop();
-    if (this.mode === 'playing') audio.playAwacsBeep();
-  }
-
-  private computeGrade(cleared: boolean): FlightLogEntry['grade'] {
-    if (cleared && this.score >= 45000) return 'S+';
-    if (cleared || this.score >= 28000) return 'S';
-    if (this.score >= 14000) return 'A';
-    if (this.score >= 6000) return 'B';
-    return 'C';
+    this.awacsFeed.unshift({ id: this.awacsSeq++, timeText, sender, channel, level, text });
+    if (this.awacsFeed.length > 16) this.awacsFeed.pop();
+    if (this.mode === 'playing' || this.mode === 'airdrop') {
+      audio.playAwacsBeep(level);
+    }
   }
 
   private finishRun(clearedCampaign: boolean): void {
-    const theater = THEATERS[this.theaterIndex];
+    const theater = this.getActiveTheater();
     const jet = JET_SPECS[this.jetId];
-    const bonusMerit = clearedCampaign ? 110 : Math.floor(this.score / 850);
-    const totalMerit = this.meritRun + bonusMerit;
+
+    const finishMedals = evaluateRunMedals(this.buildMedalContext(clearedCampaign));
+    let anyFinishNew = false;
+    for (const m of finishMedals) {
+      if (!this.runAwardedMedalIds.has(m.id)) {
+        this.runAwardedMedalIds.add(m.id);
+        this.runUnlockedMedals.push(m);
+        anyFinishNew = true;
+        this.callbacks.onMedalUnlocked?.(m);
+      }
+    }
+    if (anyFinishNew) audio.playMedalUnlock();
+
+    const clearBonus = clearedCampaign
+      ? this.gameMode === 'daily' && this.dailyBriefing
+        ? this.dailyBriefing.bonusMerit
+        : this.gameMode === 'boss_rush'
+          ? 140
+          : 120
+      : Math.floor(this.score / 900);
+
+    const totalRunMerit = Math.max(0, Math.round(this.meritRun) + clearBonus);
+    const medalBonusMerit = this.runUnlockedMedals.reduce((sum, m) => sum + m.meritReward, 0);
+    const newLiveries = this.runUnlockedMedals
+      .filter((m) => !!m.liveryUnlock)
+      .map((m) => getLiveryKey(m.liveryUnlock!.jetId, m.liveryUnlock!.livery));
 
     const log: FlightLogEntry = {
       id: `${Date.now()}-${Math.floor(Math.random() * 9999)}`,
       dateIso: new Date().toISOString(),
       jetId: this.jetId,
       jetName: `${jet.code} ${jet.name}`,
+      livery: this.livery,
+      gameMode: this.gameMode,
+      difficulty: this.difficulty,
       score: this.score,
       wave: this.globalWave,
-      theaterIndex: this.theaterIndex,
+      theaterIndex: theater.index,
       theaterName: theater.name,
       kills: this.kills,
       maxCombo: this.maxCombo,
@@ -2677,31 +2956,57 @@ export class SkyfangGameEngine {
       durationSec: Math.round(this.durationSec),
       clearedCampaign,
       endlessMode: this.endlessMode,
-      grade: this.computeGrade(clearedCampaign),
-      meritEarned: totalMerit,
+      grade: computeRunGrade(clearedCampaign, this.score),
+      meritEarned: totalRunMerit,
       upgrades: this.equippedUpgrades.map((u) => ({ ...u })),
+      synergies: [...this.build.activeSynergies],
+      medalsEarned: this.runUnlockedMedals.map((m) => m.id),
     };
 
-    if (clearedCampaign) {
-      this.mode = 'campaign_clear';
-      this.emitHud(true);
-      this.callbacks.onCampaignCleared(log);
-    } else {
-      this.mode = 'gameover';
-      this.emitHud(true);
-      this.callbacks.onGameOver(log);
-    }
+    const extras: FlightLogRecordExtras = {
+      bossKillsInRun: this.bossKillsInRun,
+      codexKillsDelta: { ...this.codexKillsDelta },
+      newMedals: this.runUnlockedMedals.map((m) => m.id),
+      newLiveries,
+      medalBonusMerit,
+      dailyClearedDate:
+        clearedCampaign && this.gameMode === 'daily' && this.dailyBriefing
+          ? this.dailyBriefing.dateKey
+          : undefined,
+      bossRushCleared: clearedCampaign && this.gameMode === 'boss_rush' ? true : undefined,
+      bossRushDurationSec:
+        clearedCampaign && this.gameMode === 'boss_rush'
+          ? Math.round(this.durationSec * 100) / 100
+          : undefined,
+    };
+
+    this.pushRadio(pickRadioLine(clearedCampaign ? 'victory' : 'defeat'));
+
+    this.mode = clearedCampaign ? 'campaign_clear' : 'gameover';
+    this.syncMusicState();
+    this.emitHud(true);
+
+    this.callbacks.onRunFinished({
+      log,
+      clearedCampaign,
+      extras,
+      unlockedMedals: [...this.runUnlockedMedals],
+    });
   }
 
   private emitHud(force: boolean): void {
     if (!force && this.mode === 'title') return;
-    const theater = THEATERS[this.theaterIndex];
+    const theater = this.getActiveTheater();
+    const jet = JET_SPECS[this.jetId];
     const boss = this.enemies.find((e) => e.kind === 'boss');
     const readyLocks = this.locks.filter((l) => l.progress >= 1).length;
 
     const snapshot: HudSnapshot = {
       mode: this.mode,
+      gameMode: this.gameMode,
+      difficulty: this.difficulty,
       jetId: this.jetId,
+      livery: this.livery,
       hull: Math.ceil(this.hull),
       maxHull: Math.ceil(this.build.maxHull),
       shield: Math.ceil(this.shield),
@@ -2709,13 +3014,14 @@ export class SkyfangGameEngine {
       shieldRecharging:
         this.timeSinceHit >= this.build.shieldRegenDelay && this.shield < this.build.maxShield,
       score: this.score,
-      meritRun: this.meritRun,
+      meritRun: Math.round(this.meritRun),
       combo: this.combo,
       maxCombo: this.maxCombo,
       grazeCount: this.grazeCount,
       kills: this.kills,
       overdriveCharge: Math.round(this.overdriveCharge),
       overdriveActive: this.overdriveTimer > 0,
+      overdriveName: jet.overdriveName,
       locksCount: readyLocks,
       maxLocks: this.build.maxLocks,
       salvoCooldown: this.salvoCooldown,
@@ -2725,9 +3031,13 @@ export class SkyfangGameEngine {
       ciwsLevel: this.build.ciwsLevel,
       wingmanCount: this.build.wingmanCount,
       autoSalvo: this.autoSalvo,
-      theaterIndex: this.theaterIndex,
+      ecmJammed: this.ecmJammed,
+      rwrThreatCount: this.rwrThreats.length,
+      rerollsLeft: this.rerollsLeft,
+      theaterIndex: theater.index,
       theaterName: theater.name,
       theaterCode: theater.code,
+      theaterAltitude: theater.altitude,
       waveInTheater: this.waveInTheater,
       globalWave: this.globalWave,
       endlessMode: this.endlessMode,
@@ -2735,6 +3045,7 @@ export class SkyfangGameEngine {
       bossActive: !!boss,
       bossName: theater.boss.name,
       bossCodename: theater.boss.codename,
+      bossPhase: boss?.bossPhase ?? 1,
       bossHpRatio: boss ? Math.max(0, boss.hp / Math.max(1, boss.maxHp)) : 0,
       bossParts: boss?.parts
         ? boss.parts.map((p) => ({
@@ -2746,822 +3057,78 @@ export class SkyfangGameEngine {
           }))
         : [],
       equippedUpgrades: this.equippedUpgrades,
+      activeSynergies: [...this.build.activeSynergies],
       awacsFeed: this.awacsFeed,
       durationSec: this.durationSec,
       fps: Math.round(this.fpsSmooth),
+      dailyCode: this.dailyBriefing?.operationCode,
     };
 
     this.callbacks.onHudUpdate(snapshot);
   }
 
   private render(): void {
-    const ctx = this.ctx;
-    const theater = THEATERS[this.theaterIndex];
-
-    ctx.save();
-    if (this.shakeTimer > 0) {
-      const sx = (Math.random() - 0.5) * 2 * this.shakeMag;
-      const sy = (Math.random() - 0.5) * 2 * this.shakeMag;
-      ctx.translate(sx, sy);
-    }
-
-    // Layer 1: Cosine-feathered seamless satellite theater terrain (full-bleed in landscape too!)
-    const fullW = PLAYFIELD_W + this.offsetX * 2;
-    ctx.save();
-    ctx.translate(-this.offsetX, 0);
-    assetManager.drawTheaterBackground(ctx, theater.id, fullW, this.worldH, this.scrollY);
-    ctx.restore();
-
-    if (this.offsetX > 12) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(56, 232, 255, 0.16)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([8, 10]);
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(0, this.worldH);
-      ctx.moveTo(PLAYFIELD_W, 0);
-      ctx.lineTo(PLAYFIELD_W, this.worldH);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Layer 2: Volumetric pre-baked cumulus cloud sprites (ZERO geometric ovals!)
-    this.renderCloudLayer(ctx, 'mid');
-
-    if (this.mode !== 'title') {
-      this.renderContrails(ctx);
-      this.renderWarningsAndLasers(ctx);
-      this.renderSmokeAndExplosions(ctx, 'under');
-      this.renderEnemies(ctx);
-      this.renderDebris(ctx);
-      this.renderMissiles(ctx);
-      this.renderFlares(ctx);
-      this.renderPlayerBullets(ctx);
-      this.renderWingmen(ctx);
-      this.renderPlayer(ctx);
-      this.renderMilitaryHudArc(ctx);
-      this.renderCiwsBursts(ctx);
-      this.renderEnemyBullets(ctx);
-      this.renderSmokeAndExplosions(ctx, 'over');
-      this.renderRadarLocks(ctx);
-    } else {
-      const idleX = PLAYFIELD_W / 2 + Math.sin(performance.now() * 0.0011) * 65;
-      const idleY = this.worldH * 0.64 + Math.cos(performance.now() * 0.0015) * 16;
-      const idleBank = Math.cos(performance.now() * 0.0011) * 0.3;
-      assetManager.drawJet(ctx, this.jetId, idleX, idleY, 76, idleBank, 0, 0.8, true);
-    }
-
-    // Layer 3: High-altitude wispy cirrus mist passing rapidly in foreground
-    this.renderCloudLayer(ctx, 'fore');
-
-    // Edge vignette ONLY on hull hit
-    if (this.hullFlash > 0) {
-      const grad = ctx.createRadialGradient(
-        PLAYFIELD_W / 2,
-        this.worldH / 2,
-        PLAYFIELD_W * 0.25,
-        PLAYFIELD_W / 2,
-        this.worldH / 2,
-        this.worldH * 0.65,
-      );
-      grad.addColorStop(0, 'rgba(210, 32, 32, 0)');
-      grad.addColorStop(1, `rgba(215, 36, 42, ${this.hullFlash * 0.42})`);
-      ctx.fillStyle = grad;
-      ctx.fillRect(-this.offsetX, 0, fullW, this.worldH);
-    }
-
-    ctx.restore();
-  }
-
-  private renderCloudLayer(ctx: CanvasRenderingContext2D, layer: 'mid' | 'fore'): void {
-    for (const c of this.clouds) {
-      if (c.layer !== layer) continue;
-      const sprite = assetManager.getCloudSprite(c.spriteIndex, layer);
-      if (!sprite) continue;
-      const dw = sprite.width * c.scale;
-      const dh = sprite.height * c.scale;
-      ctx.save();
-      ctx.globalAlpha = c.alpha;
-      ctx.translate(c.x, c.y);
-      if (c.flipX) ctx.scale(-1, 1);
-      ctx.drawImage(sprite, -dw / 2, -dh / 2, dw, dh);
-      ctx.restore();
-    }
-  }
-
-  private renderMilitaryHudArc(ctx: CanvasRenderingContext2D): void {
-    ctx.save();
-    ctx.translate(this.px, this.py);
-
-    const arcR = 54;
-    ctx.strokeStyle = 'rgba(82, 230, 150, 0.22)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(0, 0, arcR, -Math.PI * 0.68, -Math.PI * 0.32);
-    ctx.stroke();
-
-    for (let i = -2; i <= 2; i++) {
-      const a = -Math.PI / 2 + i * 0.14;
-      const tickLen = i === 0 ? 5 : 3;
-      ctx.beginPath();
-      ctx.moveTo(Math.cos(a) * arcR, Math.sin(a) * arcR);
-      ctx.lineTo(Math.cos(a) * (arcR + tickLen), Math.sin(a) * (arcR + tickLen));
-      ctx.stroke();
-    }
-
-    const sweepA = -Math.PI / 2 + Math.sin(this.radarSweepPhase) * 0.28;
-    ctx.strokeStyle = 'rgba(82, 230, 150, 0.42)';
-    ctx.beginPath();
-    ctx.moveTo(Math.cos(sweepA) * (arcR - 2), Math.sin(sweepA) * (arcR - 2));
-    ctx.lineTo(Math.cos(sweepA) * (arcR + 6), Math.sin(sweepA) * (arcR + 6));
-    ctx.stroke();
-
-    // Momentary shield refraction shimmer ONLY on shield hit (never constant!)
-    if (this.shieldFlash > 0.05) {
-      ctx.strokeStyle = `rgba(196, 236, 255, ${this.shieldFlash * 0.52})`;
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(0, 0, 34, -Math.PI * 0.85, -Math.PI * 0.15);
-      ctx.stroke();
-    }
-
-    ctx.restore();
-  }
-
-  private renderContrails(ctx: CanvasRenderingContext2D): void {
-    for (const trail of [this.contrailLeft, this.contrailRight]) {
-      if (trail.length < 2) continue;
-      for (let i = 1; i < trail.length; i++) {
-        const prev = trail[i - 1];
-        const cur = trail[i];
-        ctx.strokeStyle = `rgba(232, 240, 248, ${Math.max(0, cur.alpha * 0.5)})`;
-        ctx.lineWidth = 1.0 + (i / trail.length) * 0.7;
-        ctx.beginPath();
-        ctx.moveTo(prev.x, prev.y);
-        ctx.lineTo(cur.x, cur.y);
-        ctx.stroke();
-      }
-    }
-  }
-
-  private renderPlayer(ctx: CanvasRenderingContext2D): void {
+    const theater = this.getActiveTheater();
+    const jet = JET_SPECS[this.jetId];
     const rollProgress = this.rollTimer > 0 ? 1 - this.rollTimer / this.rollDuration : 0;
-    const jitterBank = this.hitJitter > 0 ? Math.sin(performance.now() * 0.09) * 0.22 * this.hitJitter : 0;
 
-    assetManager.drawJet(
-      ctx,
-      this.jetId,
-      this.px,
-      this.py,
-      68,
-      this.bankAngle + jitterBank,
+    const rc: CombatRenderContext = {
+      mode: this.mode,
+      worldH: this.worldH,
+      offsetX: this.offsetX,
+      scrollY: this.scrollY,
+      timeSec: this.timeSec,
+      theater,
+      jetId: this.jetId,
+      livery: this.livery,
+      overdriveId: jet.overdriveId,
+      overdriveActive: this.overdriveTimer > 0,
+      overdriveRatio:
+        this.overdriveTimer / Math.max(0.1, this.overdriveState.durationActive),
+      px: this.px,
+      py: this.py,
+      pvx: this.pvx,
+      pvy: this.pvy,
+      bankAngle: this.bankAngle,
+      hitJitter: this.hitJitter,
       rollProgress,
-      this.overdriveTimer > 0 ? 1.35 : 0.85,
-      true,
-    );
+      stealthAlpha: this.stealthAlpha,
+      shieldFlash: this.shieldFlash,
+      hullFlash: this.hullFlash,
+      radarSweepPhase: this.radarSweepPhase,
+      ewAuraRadius: this.getEffectiveEwAuraRadius(),
+      ecmJammed: this.ecmJammed,
+      rwrThreats: this.rwrThreats,
+      build: this.build,
+      settings: this.settings,
+      clouds: this.vfx.clouds,
+      contrailLeft: this.contrailLeft,
+      contrailRight: this.contrailRight,
+      cruiseTelegraphs: this.cruiseTelegraphs,
+      warnings: this.warnings,
+      lasers: this.lasers,
+      burnZones: this.burnZones,
+      pickups: this.pickups,
+      enemies: this.enemies,
+      debris: this.vfx.debris,
+      lingeringTrails: this.vfx.lingeringTrails,
+      missiles: this.missiles,
+      flares: this.flares,
+      playerBullets: this.playerBullets,
+      muzzleFlashes: this.vfx.muzzleFlashes,
+      wingmen: this.getWingmanPositions(),
+      shockwaves: this.vfx.shockwaves,
+      electricArcs: this.vfx.electricArcs,
+      ciwsBursts: this.vfx.ciwsBursts,
+      enemyBullets: this.enemyBullets,
+      particles: this.vfx.particles,
+      locks: this.locks,
+      executeMark: this.executeMark,
+      feel: this.feel,
+      weather: this.weather,
+      getBossPartPos: getBossPartPosition,
+    };
 
-    // Directional conical muzzle flame bursts from alternating 30mm gunports
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    for (const mf of this.muzzleFlashes) {
-      const a = mf.life / mf.maxLife;
-      const g = ctx.createLinearGradient(mf.x, mf.y, mf.x, mf.y - mf.length);
-      g.addColorStop(0, `rgba(255, 252, 234, ${a})`);
-      g.addColorStop(0.45, `rgba(255, 192, 86, ${a * 0.78})`);
-      g.addColorStop(1, 'rgba(255, 118, 28, 0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.moveTo(mf.x - 2.4, mf.y);
-      ctx.lineTo(mf.x + 2.4, mf.y);
-      ctx.lineTo(mf.x, mf.y - mf.length);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  private renderWingmen(ctx: CanvasRenderingContext2D): void {
-    const positions = this.getWingmanPositions();
-    for (const wp of positions) {
-      assetManager.drawJet(ctx, 'b21', wp.x, wp.y, 32, this.bankAngle * 0.6, 0, 0.6, true);
-    }
-  }
-
-  private renderEnemies(ctx: CanvasRenderingContext2D): void {
-    for (const en of this.enemies) {
-      if (en.kind === 'boss' && en.dualAce && en.parts) {
-        for (const part of en.parts) {
-          if (part.destroyed) continue;
-          const pos = this.getBossPartPos(en, part);
-          assetManager.drawEnemy(ctx, 'ace_fox', pos.x, pos.y, 96, 108, 0, part.flash);
-          this.renderMiniHealthBar(ctx, pos.x, pos.y - 56, 72, part.hp / part.maxHp, '#ff5238', part.name);
-        }
-        continue;
-      }
-
-      assetManager.drawEnemy(ctx, en.spriteKey, en.x, en.y, en.width, en.height, 0, en.flash);
-
-      if (en.kind === 'boss' && en.parts) {
-        for (const part of en.parts) {
-          const pos = this.getBossPartPos(en, part);
-          if (part.destroyed) {
-            ctx.fillStyle = 'rgba(18, 20, 24, 0.82)';
-            ctx.beginPath();
-            ctx.arc(pos.x, pos.y, 11, 0, Math.PI * 2);
-            ctx.fill();
-          } else {
-            const r = 16;
-            const c = 5;
-            ctx.strokeStyle = part.isCore ? 'rgba(255, 82, 56, 0.72)' : 'rgba(255, 184, 76, 0.65)';
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(pos.x - r, pos.y - r + c); ctx.lineTo(pos.x - r, pos.y - r); ctx.lineTo(pos.x - r + c, pos.y - r);
-            ctx.moveTo(pos.x + r - c, pos.y - r); ctx.lineTo(pos.x + r, pos.y - r); ctx.lineTo(pos.x + r, pos.y - r + c);
-            ctx.moveTo(pos.x - r, pos.y + r - c); ctx.lineTo(pos.x - r, pos.y + r); ctx.lineTo(pos.x - r + c, pos.y + r);
-            ctx.moveTo(pos.x + r - c, pos.y + r); ctx.lineTo(pos.x + r, pos.y + r); ctx.lineTo(pos.x + r, pos.y + r - c);
-            ctx.stroke();
-
-            this.renderMiniHealthBar(
-              ctx,
-              pos.x,
-              pos.y + part.radius * 0.78,
-              54,
-              part.hp / part.maxHp,
-              part.isCore ? '#ff5238' : '#e8a445',
-            );
-          }
-        }
-      } else if (en.hp < en.maxHp) {
-        this.renderMiniHealthBar(ctx, en.x, en.y - en.height * 0.54, 38, en.hp / en.maxHp, '#e87838');
-      }
-    }
-  }
-
-  private renderMiniHealthBar(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    w: number,
-    ratio: number,
-    color: string,
-    label?: string,
-  ): void {
-    ctx.save();
-    ctx.fillStyle = 'rgba(8, 12, 16, 0.82)';
-    ctx.fillRect(x - w / 2, y, w, 3.5);
-    ctx.fillStyle = color;
-    ctx.fillRect(x - w / 2, y, w * Math.max(0, Math.min(1, ratio)), 3.5);
-    if (label) {
-      ctx.fillStyle = '#f2dec0';
-      ctx.font = 'bold 10px "Segoe UI", monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(label, x, y - 4);
-    }
-    ctx.restore();
-  }
-
-  /**
-   * Razor-thin high-velocity 30mm rotary cannon tracer needles (lineWidth 1.2~1.6px).
-   */
-  private renderPlayerBullets(ctx: CanvasRenderingContext2D): void {
-    ctx.save();
-    for (const b of this.playerBullets) {
-      const tailLen = b.pierceLeft > 0 ? 0.036 : 0.028;
-      const x0 = b.x;
-      const y0 = b.y;
-      const x1 = b.x - b.vx * tailLen;
-      const y1 = b.y - b.vy * tailLen;
-
-      const grad = ctx.createLinearGradient(x0, y0, x1, y1);
-      if (b.crit) {
-        grad.addColorStop(0, '#ffffff');
-        grad.addColorStop(0.24, '#ffe8a3');
-        grad.addColorStop(0.7, 'rgba(255, 146, 42, 0.55)');
-        grad.addColorStop(1, 'rgba(255, 110, 20, 0)');
-      } else if (b.pierceLeft > 0) {
-        grad.addColorStop(0, '#ffffff');
-        grad.addColorStop(0.28, '#fff2cf');
-        grad.addColorStop(0.72, 'rgba(232, 182, 98, 0.45)');
-        grad.addColorStop(1, 'rgba(200, 130, 48, 0)');
-      } else {
-        grad.addColorStop(0, '#fffef2');
-        grad.addColorStop(0.25, '#ffd078');
-        grad.addColorStop(0.72, 'rgba(228, 128, 36, 0.42)');
-        grad.addColorStop(1, 'rgba(195, 88, 18, 0)');
-      }
-
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = b.crit ? 1.65 : b.isWingman ? 1.15 : 1.35;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
-      ctx.stroke();
-
-      // Tiny white-hot ballistic tip glint
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(x0, y0, b.crit ? 1.25 : 0.95, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  /**
-   * Renders a smooth, continuous, tapered translucent smoke ribbon polyline (zero dotted puff gaps!).
-   */
-  private renderSmokeRibbon(
-    ctx: CanvasRenderingContext2D,
-    pts: SmokeTrailPoint[],
-    maxAge: number,
-    baseWidth: number,
-    tint: 'player' | 'enemy',
-  ): void {
-    if (pts.length < 2) return;
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    const outerRgb = tint === 'player' ? '220, 228, 236' : '198, 204, 212';
-    const coreRgb = tint === 'player' ? '244, 248, 252' : '226, 230, 236';
-
-    for (let i = 1; i < pts.length; i++) {
-      const p0 = pts[i - 1];
-      const p1 = pts[i];
-      const lifeRatio = Math.max(0, 1 - p1.age / maxAge); // 1 at nozzle -> 0 at dissipated end
-      if (lifeRatio <= 0.02) continue;
-      const expand = 1 - lifeRatio; // expands gently as smoke drifts behind missile
-
-      // Outer diffuse plume ribbon
-      ctx.strokeStyle = `rgba(${outerRgb}, ${(lifeRatio * lifeRatio * 0.34).toFixed(3)})`;
-      ctx.lineWidth = baseWidth * (0.45 + expand * 1.45);
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(p1.x, p1.y);
-      ctx.stroke();
-
-      // Inner denser core smoke ribbon
-      ctx.strokeStyle = `rgba(${coreRgb}, ${(lifeRatio * lifeRatio * 0.48).toFixed(3)})`;
-      ctx.lineWidth = baseWidth * (0.28 + expand * 0.62);
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(p1.x, p1.y);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  /**
-   * Detailed AIM-120 / PL-15 air-to-air homing missile silhouette + continuous tapered smoke ribbons.
-   */
-  private renderMissiles(ctx: CanvasRenderingContext2D): void {
-    // Draw lingering fading ribbons first
-    for (const r of this.lingeringTrails) {
-      this.renderSmokeRibbon(ctx, r.pts, r.maxAge, r.baseWidth, 'player');
-    }
-
-    for (const m of this.missiles) {
-      this.renderSmokeRibbon(ctx, m.trail, 0.58, 6.2, 'player');
-
-      const ang = Math.atan2(m.vy, m.vx);
-      ctx.save();
-      ctx.translate(m.x, m.y);
-      ctx.rotate(ang);
-
-      // Rear stabilizing tail fins
-      ctx.fillStyle = '#48525e';
-      ctx.beginPath();
-      ctx.moveTo(-7.5, -1.2);
-      ctx.lineTo(-9.5, -4.2);
-      ctx.lineTo(-5.5, -4.2);
-      ctx.lineTo(-4.5, -1.2);
-      ctx.moveTo(-7.5, 1.2);
-      ctx.lineTo(-9.5, 4.2);
-      ctx.lineTo(-5.5, 4.2);
-      ctx.lineTo(-4.5, 1.2);
-      ctx.fill();
-
-      // Mid-body guidance strakes
-      ctx.fillStyle = '#6c7785';
-      ctx.beginPath();
-      ctx.moveTo(-1, -1.3);
-      ctx.lineTo(-2.5, -3.4);
-      ctx.lineTo(1.2, -1.3);
-      ctx.moveTo(-1, 1.3);
-      ctx.lineTo(-2.5, 3.4);
-      ctx.lineTo(1.2, 1.3);
-      ctx.fill();
-
-      // Slender matte silver-grey missile body
-      ctx.fillStyle = '#d4dce4';
-      ctx.fillRect(-7.8, -1.4, 13.8, 2.8);
-      // Subtle top highlight & dark warhead band
-      ctx.fillStyle = '#8e99a6';
-      ctx.fillRect(-7.8, 0.2, 13.8, 1.2);
-      ctx.fillStyle = '#b8422e';
-      ctx.fillRect(2.4, -1.4, 1.6, 2.8);
-
-      // Pointed conical seeker radome
-      ctx.fillStyle = '#eef4fa';
-      ctx.beginPath();
-      ctx.moveTo(6.0, -1.4);
-      ctx.lineTo(10.5, 0);
-      ctx.lineTo(6.0, 1.4);
-      ctx.closePath();
-      ctx.fill();
-
-      // Solid rocket motor exhaust jet
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const fg = ctx.createLinearGradient(-7.8, 0, -15.5, 0);
-      fg.addColorStop(0, '#fffce6');
-      fg.addColorStop(0.45, '#ff9c38');
-      fg.addColorStop(1, 'rgba(255, 90, 20, 0)');
-      ctx.fillStyle = fg;
-      ctx.beginPath();
-      ctx.moveTo(-7.8, -1.6);
-      ctx.lineTo(-15.5, 0);
-      ctx.lineTo(-7.8, 1.6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-
-      ctx.restore();
-    }
-  }
-
-  private renderFlares(ctx: CanvasRenderingContext2D): void {
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    for (const f of this.flares) {
-      const a = Math.max(0, f.life / f.maxLife);
-      const grad = ctx.createRadialGradient(f.x, f.y, 0.4, f.x, f.y, 12);
-      grad.addColorStop(0, `rgba(255, 255, 250, ${a})`);
-      grad.addColorStop(0.32, `rgba(255, 224, 152, ${a * 0.92})`);
-      grad.addColorStop(0.68, `rgba(255, 142, 46, ${a * 0.42})`);
-      grad.addColorStop(1, 'rgba(255, 90, 20, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(f.x, f.y, 12, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = `rgba(255, 252, 235, ${a * 0.78})`;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(f.x - 5, f.y);
-      ctx.lineTo(f.x + 5, f.y);
-      ctx.moveTo(f.x, f.y - 5);
-      ctx.lineTo(f.x, f.y + 5);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  /**
-   * Realistic military enemy ordnance (ZERO fat pills / ZERO neon dots!):
-   * - tracer: razor-sharp needle dart (dark edge 3.0 + bright orange-red/white-hot core 1.8, length 13)
-   * - flak: dark metallic heavy conical shell + glowing orange-red tracer tail
-   * - missile: slender gunmetal fuselage + pointed cone + tail fins + blazing rocket exhaust
-   */
-  private renderEnemyBullets(ctx: CanvasRenderingContext2D): void {
-    for (const eb of this.enemyBullets) {
-      if (eb.kind === 'missile' && eb.trail && eb.trail.length > 1) {
-        this.renderSmokeRibbon(ctx, eb.trail, 0.48, 4.8, 'enemy');
-      }
-      const ang = Math.atan2(eb.vy, eb.vx);
-      ctx.save();
-      ctx.translate(eb.x, eb.y);
-      ctx.rotate(ang);
-
-      if (eb.kind === 'missile') {
-        // Tail fins
-        ctx.fillStyle = '#2d343e';
-        ctx.fillRect(-9, -3.6, 3.2, 7.2);
-        // Gunmetal missile body
-        ctx.fillStyle = '#4f5a66';
-        ctx.fillRect(-8, -1.6, 13.5, 3.2);
-        ctx.fillStyle = '#d9442e';
-        ctx.fillRect(2.2, -1.6, 2, 3.2);
-        // Pointed seeker cone
-        ctx.fillStyle = '#b4bfc9';
-        ctx.beginPath();
-        ctx.moveTo(5.5, -1.6);
-        ctx.lineTo(10.2, 0);
-        ctx.lineTo(5.5, 1.6);
-        ctx.closePath();
-        ctx.fill();
-        // Rocket flame
-        ctx.fillStyle = '#ffaa3d';
-        ctx.beginPath();
-        ctx.moveTo(-8, -1.6);
-        ctx.lineTo(-14.5, 0);
-        ctx.lineTo(-8, 1.6);
-        ctx.closePath();
-        ctx.fill();
-      } else if (eb.kind === 'flak') {
-        // Heavy AA/bomber metal shell + fiery tracer tail
-        const tg = ctx.createLinearGradient(0, 0, -14, 0);
-        tg.addColorStop(0, 'rgba(255, 132, 42, 0.92)');
-        tg.addColorStop(1, 'rgba(210, 52, 16, 0)');
-        ctx.strokeStyle = tg;
-        ctx.lineWidth = 2.2;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(-2, 0);
-        ctx.lineTo(-13.5, 0);
-        ctx.stroke();
-
-        // Dark iron shell body with bright orange-white nose tip
-        ctx.fillStyle = '#242930';
-        ctx.strokeStyle = '#ff9642';
-        ctx.lineWidth = 0.8;
-        ctx.beginPath();
-        ctx.moveTo(6.5, 0);
-        ctx.lineTo(-2.8, -2.2);
-        ctx.lineTo(-3.8, 0);
-        ctx.lineTo(-2.8, 2.2);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = '#fff5d6';
-        ctx.beginPath();
-        ctx.arc(4.2, 0, 1.2, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        // Sharp high-contrast fighter cannon tracer dart (13px tapered arrow needle)
-        ctx.strokeStyle = 'rgba(18, 8, 5, 0.65)';
-        ctx.lineWidth = 3.1;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(-9, 0);
-        ctx.lineTo(4.5, 0);
-        ctx.stroke();
-
-        const g = ctx.createLinearGradient(5, 0, -10, 0);
-        g.addColorStop(0, '#fffdf0');
-        g.addColorStop(0.28, '#ff7a2e');
-        g.addColorStop(0.75, 'rgba(232, 54, 24, 0.65)');
-        g.addColorStop(1, 'rgba(200, 32, 14, 0)');
-        ctx.strokeStyle = g;
-        ctx.lineWidth = 1.9;
-        ctx.beginPath();
-        ctx.moveTo(-9.5, 0);
-        ctx.lineTo(4.8, 0);
-        ctx.stroke();
-
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(4.2, 0, 1.05, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-  }
-
-  private renderDebris(ctx: CanvasRenderingContext2D): void {
-    for (const d of this.debris) {
-      const a = Math.max(0, d.life / d.maxLife);
-      ctx.save();
-      ctx.translate(d.x, d.y);
-      ctx.rotate(d.angle);
-      ctx.globalAlpha = a;
-
-      // Irregular torn metal wing/fuselage shard
-      ctx.fillStyle = '#2d333c';
-      ctx.strokeStyle = d.burning ? '#ff8b38' : '#7a8796';
-      ctx.lineWidth = 0.9;
-      ctx.beginPath();
-      ctx.moveTo(-d.size, -d.size * 0.4);
-      ctx.lineTo(d.size * 0.9, -d.size * 0.65);
-      ctx.lineTo(d.size * 0.5, d.size * 0.6);
-      ctx.lineTo(-d.size * 0.7, d.size * 0.45);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      if (d.burning) {
-        ctx.fillStyle = '#ffd278';
-        ctx.beginPath();
-        ctx.arc(0, 0, d.size * 0.32, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-  }
-
-  private renderWarningsAndLasers(ctx: CanvasRenderingContext2D): void {
-    for (const w of this.warnings) {
-      const ratio = 1 - w.timer / w.duration;
-      const pulse = 0.55 + Math.sin(ratio * 28) * 0.35;
-      ctx.save();
-      ctx.strokeStyle = ratio > 0.72 ? `rgba(255, 72, 52, ${pulse})` : `rgba(255, 174, 62, ${pulse * 0.82})`;
-      ctx.lineWidth = 1.4 + ratio * 1.4;
-      ctx.setLineDash([10, 7]);
-      ctx.beginPath();
-      ctx.moveTo(w.x1, w.y1);
-      ctx.lineTo(w.x2, w.y2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.strokeStyle = 'rgba(255, 82, 56, 0.14)';
-      ctx.lineWidth = w.width;
-      ctx.beginPath();
-      ctx.moveTo(w.x1, w.y1);
-      ctx.lineTo(w.x2, w.y2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    for (const l of this.lasers) {
-      const a = Math.max(0, l.life / l.maxLife);
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.strokeStyle = l.color;
-      ctx.globalAlpha = a * 0.8;
-      ctx.lineWidth = l.width * (0.65 + a * 0.45);
-      ctx.beginPath();
-      ctx.moveTo(l.x1, l.y1);
-      ctx.lineTo(l.x2, l.y2);
-      ctx.stroke();
-
-      ctx.strokeStyle = '#fff9ee';
-      ctx.globalAlpha = a;
-      ctx.lineWidth = l.width * 0.3;
-      ctx.beginPath();
-      ctx.moveTo(l.x1, l.y1);
-      ctx.lineTo(l.x2, l.y2);
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-
-  private renderCiwsBursts(ctx: CanvasRenderingContext2D): void {
-    ctx.save();
-    for (const b of this.ciwsBursts) {
-      const grad = ctx.createLinearGradient(b.x1, b.y1, b.x2, b.y2);
-      grad.addColorStop(0, 'rgba(255, 224, 150, 0.15)');
-      grad.addColorStop(1, 'rgba(255, 248, 220, 0.92)');
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 1.4;
-      ctx.setLineDash([7, 4]);
-      ctx.beginPath();
-      ctx.moveTo(b.x1, b.y1);
-      ctx.lineTo(b.x2, b.y2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-    ctx.restore();
-  }
-
-  private renderRadarLocks(ctx: CanvasRenderingContext2D): void {
-    const seen = new Map<
-      string,
-      { x: number; y: number; orders: number[]; locked: boolean; topBarY?: number }
-    >();
-
-    for (const l of this.locks) {
-      const en = this.enemies.find((e) => e.id === l.enemyId);
-      if (!en) continue;
-      let tx = en.x;
-      let ty = en.y;
-      let topBarY: number | undefined;
-      if (l.partId && en.parts) {
-        const p = en.parts.find((pp) => pp.id === l.partId && !pp.destroyed);
-        if (!p) continue;
-        const pos = this.getBossPartPos(en, p);
-        tx = pos.x;
-        ty = pos.y;
-        if (en.dualAce) {
-          // Dual-ace boss draws HP bar + name label above at pos.y - 56
-          topBarY = pos.y - 68;
-        }
-      } else if (en.hp < en.maxHp) {
-        topBarY = en.y - en.height * 0.54;
-      }
-      const key = `${l.enemyId}:${l.partId ?? ''}`;
-      const existing = seen.get(key);
-      if (existing) {
-        existing.orders.push(l.order);
-        existing.locked = existing.locked && l.progress >= 1;
-      } else {
-        seen.set(key, { x: tx, y: ty, orders: [l.order], locked: l.progress >= 1, topBarY });
-      }
-    }
-
-    ctx.save();
-    ctx.font = '700 9.5px Consolas, "JetBrains Mono", monospace';
-    ctx.lineWidth = 1.2;
-
-    for (const item of seen.values()) {
-      const x = Math.round(item.x) + 0.5;
-      const y = Math.round(item.y) + 0.5;
-      const color = item.locked ? '#ff5238' : '#52e696';
-      const box = item.locked ? 19 : 25;
-      const c = 6;
-
-      ctx.strokeStyle = color;
-
-      const x0 = x - box;
-      const y0 = y - box;
-      const x1 = x + box;
-      const y1 = y + box;
-      ctx.beginPath();
-      ctx.moveTo(x0, y0 + c); ctx.lineTo(x0, y0); ctx.lineTo(x0 + c, y0);
-      ctx.moveTo(x1 - c, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + c);
-      ctx.moveTo(x0, y1 - c); ctx.lineTo(x0, y1); ctx.lineTo(x0 + c, y1);
-      ctx.moveTo(x1 - c, y1); ctx.lineTo(x1, y1); ctx.lineTo(x1, y1 - c);
-      ctx.stroke();
-
-      if (item.locked) {
-        const d = 7;
-        ctx.beginPath();
-        ctx.moveTo(x, y - d);
-        ctx.lineTo(x + d, y);
-        ctx.lineTo(x, y + d);
-        ctx.lineTo(x - d, y);
-        ctx.closePath();
-        ctx.stroke();
-      }
-
-      const num = String(item.orders[0]).padStart(2, '0');
-      const tag = item.orders.length > 1 ? `LK-${num} ×${item.orders.length}` : `LK-${num}`;
-      ctx.fillStyle = color;
-      ctx.textAlign = 'center';
-
-      // Keep lock tag strictly separated ABOVE enemy HP bar (12px clearance), flipping cleanly below bracket only if near top viewport edge
-      let labelY = item.topBarY !== undefined ? Math.min(y0 - 6, item.topBarY - 12) : y0 - 6;
-      if (labelY < 14) {
-        labelY = y1 + 12;
-      }
-      ctx.fillText(tag, x, labelY);
-    }
-    ctx.restore();
-  }
-
-  private renderSmokeAndExplosions(ctx: CanvasRenderingContext2D, pass: 'under' | 'over'): void {
-    for (const p of this.particles) {
-      const isUnder = p.kind === 'smoke' || p.kind === 'missile_smoke';
-      if ((pass === 'under') !== isUnder) continue;
-
-      const t = 1 - Math.max(0, p.life / p.maxLife);
-      const a = Math.max(0, p.life / p.maxLife);
-      const radius = p.size + (p.endSize - p.size) * t;
-
-      ctx.save();
-      if (p.kind === 'smoke' || p.kind === 'missile_smoke') {
-        // Silky volumetric smoke puff (smooth falloff from core to outer wisps, zero beaded edges)
-        const g = ctx.createRadialGradient(
-          p.x - radius * 0.16,
-          p.y - radius * 0.16,
-          radius * 0.04,
-          p.x,
-          p.y,
-          radius,
-        );
-        g.addColorStop(0, p.color);
-        g.addColorStop(0.38, p.color);
-        g.addColorStop(1, 'rgba(210, 218, 226, 0)');
-        ctx.globalAlpha = a * (p.kind === 'missile_smoke' ? 0.62 : 0.86);
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (p.kind === 'fireball') {
-        // Off-center turbulent fireball (never a bullseye target!)
-        const hx = p.x + (p.hotBiasX ?? 0) * radius;
-        const hy = p.y + (p.hotBiasY ?? 0) * radius;
-        const g = ctx.createRadialGradient(hx, hy, radius * 0.05, p.x, p.y, radius);
-        g.addColorStop(0, '#fff3c4');
-        g.addColorStop(0.32, p.color);
-        g.addColorStop(0.72, 'rgba(110, 24, 10, 0.55)');
-        g.addColorStop(1, 'rgba(42, 10, 6, 0)');
-        ctx.globalAlpha = a;
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (p.kind === 'flash') {
-        ctx.globalCompositeOperation = 'lighter';
-        const g = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, radius);
-        g.addColorStop(0, `rgba(255, 255, 245, ${a})`);
-        g.addColorStop(0.42, `rgba(255, 198, 112, ${a * 0.68})`);
-        g.addColorStop(1, 'rgba(255, 120, 40, 0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (p.kind === 'shrapnel' || p.kind === 'graze_arc') {
-        ctx.strokeStyle = p.color;
-        ctx.globalAlpha = a;
-        ctx.lineWidth = p.size;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(p.x - p.vx * 0.032, p.y - p.vy * 0.032);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
+    renderCombatFrame(this.ctx, rc);
   }
 }
